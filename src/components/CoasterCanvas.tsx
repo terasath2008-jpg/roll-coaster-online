@@ -32,6 +32,7 @@ import {
   type PineTreesController,
 } from '../three/decorativeAssets';
 import { createBasicFairground } from '../three/fairgroundWorld';
+import { loadForestPropsAsync, type ForestPropsController } from '../three/forestProps';
 import { TrackRenderer } from '../three/trackRenderer';
 
 export interface CoasterCanvasHandle {
@@ -145,6 +146,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
     const trackRendererRef = useRef<TrackRenderer | null>(null);
     const treesCtrlRef = useRef<PineTreesController | null>(null);
     const ferrisCtrlRef = useRef<FerrisWheelController | null>(null);
+    const forestCtrlRef = useRef<ForestPropsController | null>(null);
     const carCtrlRef = useRef<CoasterCarController | null>(null);
     const sceneRef = useRef<THREE.Scene | null>(null);
     const startFrameBoxRef = useRef<THREE.Box3 | null>(null);
@@ -390,6 +392,18 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         .catch(() => {
           if (mounted) callbacksRef.current.onDecorativeFailure('trees');
         });
+
+      // Forest dressing (CC0 GLB props). Optional: a failed model just leaves that prop out.
+      loadForestPropsAsync()
+        .then((ctrl) => {
+          if (!mounted) {
+            ctrl.dispose();
+            return;
+          }
+          forestCtrlRef.current = ctrl;
+          scene.add(ctrl.group);
+        })
+        .catch(() => {});
 
       loadFerrisWheelAsync(settingsRef.current.ferrisStyle)
         .then((ctrl) => {
@@ -861,6 +875,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         trackRenderer.dispose();
         fairground.dispose();
         treesCtrlRef.current?.dispose();
+        forestCtrlRef.current?.dispose();
         ferrisCtrlRef.current?.dispose();
         carCtrlRef.current?.dispose();
         renderer.dispose();
