@@ -1,0 +1,6 @@
+{
+  "name": "3D Roller Coaster Builder",
+  "description": "Steer a continuously growing 3D roller coaster track across a colorful floating fairground island, then ride your exact creation in first or third person.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
