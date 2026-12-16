@@ -519,10 +519,12 @@ export function createAnimals(): AnimalsController {
   const qPart = new THREE.Quaternion();
   const euler = new THREE.Euler();
 
-  const update = (t: number, camera: THREE.Camera) => {
+  // force = true poses every instance (used once at creation so none sits at the origin).
+  const update = (t: number, camera: THREE.Camera, force = false) => {
     camera.updateMatrixWorld();
     projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projView);
+    const outside = (s: THREE.Sphere) => !force && !frustum.intersectsSphere(s);
 
     // Birds: flying ones trace a circle (heading follows the path, a slight bank), perched ones preen.
     for (const b of birds) {
@@ -546,7 +548,7 @@ export function createAnimals(): AnimalsController {
       }
       sphere.center.set(px, py, pz);
       sphere.radius = 2.5 * BIRD_SCALE[b.kind];
-      if (!frustum.intersectsSphere(sphere)) continue;
+      if (outside(sphere)) continue;
 
       const set = birdMeshes[b.kind];
       const s = BIRD_SCALE[b.kind];
@@ -582,7 +584,7 @@ export function createAnimals(): AnimalsController {
       for (const g of items) {
         sphere.center.set(g.x, g.y + 1, g.z);
         sphere.radius = 2.6 * g.scale;
-        if (!frustum.intersectsSphere(sphere)) continue;
+        if (outside(sphere)) continue;
 
         vPos.set(g.x, g.y, g.z);
         qBody.setFromAxisAngle(AXIS_Y, g.yaw);
@@ -604,6 +606,9 @@ export function createAnimals(): AnimalsController {
       head.instanceMatrix.needsUpdate = true;
     }
   };
+
+  // One full pose pass at creation, so no instance is left at the identity matrix.
+  update(0, new THREE.PerspectiveCamera(), true);
 
   return {
     group,
