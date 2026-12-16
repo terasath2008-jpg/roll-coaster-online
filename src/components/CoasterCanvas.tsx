@@ -40,6 +40,7 @@ import {
 import { createBasicFairground } from '../three/fairgroundWorld';
 import { createCircusPandal, type CircusPandalController } from '../three/circusPandal';
 import { createAnimals, type AnimalsController } from '../three/animals';
+import { createFairProps, type FairPropsController } from '../three/fairProps';
 import { loadForestPropsAsync, type ForestPropsController } from '../three/forestProps';
 import { TrackRenderer } from '../three/trackRenderer';
 
@@ -164,6 +165,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
     const carCtrlRef = useRef<CoasterCarController | null>(null);
     const circusCtrlRef = useRef<CircusPandalController | null>(null);
     const animalsCtrlRef = useRef<AnimalsController | null>(null);
+    const fairPropsCtrlRef = useRef<FairPropsController | null>(null);
     const sceneRef = useRef<THREE.Scene | null>(null);
     const startFrameBoxRef = useRef<THREE.Box3 | null>(null);
     const startBlendRef = useRef<number>(1);
@@ -516,6 +518,11 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
       const animals = createAnimals();
       animalsCtrlRef.current = animals;
       scene.add(animals.group);
+
+      // Small cartoon fair props (carousel, kulfi cart, pond, kite, balloon stall, picnic mat).
+      const fairProps = createFairProps();
+      fairPropsCtrlRef.current = fairProps;
+      scene.add(fairProps.group);
 
       // Orbit drag & pinch-to-zoom pointer handlers on canvas
       let isDragging = false;
@@ -949,6 +956,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
           curPhase === 'riding' && carCtrlRef.current ? carCtrlRef.current.group.position : null;
         riderRef.current?.update(elapsed, curPhase === 'riding' && !reducedMotionRef.current);
         animalsCtrlRef.current?.update(elapsed, camera, carNearAnimals);
+        fairPropsCtrlRef.current?.update(elapsed, camera);
         renderer.render(scene, camera);
 
         if (isSoftwareGl) {
@@ -990,6 +998,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         carCtrlRef.current?.dispose();
         circusCtrlRef.current?.dispose();
         animalsCtrlRef.current?.dispose();
+        fairPropsCtrlRef.current?.dispose();
         renderer.dispose();
         if (domEl.parentNode === container) {
           container.removeChild(domEl);
