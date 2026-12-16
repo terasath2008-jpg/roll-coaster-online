@@ -5,6 +5,7 @@ export type CameraMode = 'third' | 'first';
 export type CarStyle = 'classic_red' | 'sky_blue' | 'sunny_gold';
 export type TreeStyle = 'classic_pine' | 'emerald_meadow' | 'autumn_grove';
 export type FerrisStyle = 'carnival_rainbow' | 'sunset_coral' | 'mint_sky';
+export type TimeOfDay = 'day' | 'morning' | 'night';
 
 export interface CreatorSettings {
   buildingSpeed: number; // default 5.2, range 2..10
@@ -19,7 +20,7 @@ export interface CreatorSettings {
   carStyle: CarStyle;
   treeStyle: TreeStyle;
   ferrisStyle: FerrisStyle;
-  nightMode: boolean;
+  timeOfDay: TimeOfDay;
 }
 
 export const DEFAULT_SETTINGS: CreatorSettings = {
@@ -35,7 +36,7 @@ export const DEFAULT_SETTINGS: CreatorSettings = {
   carStyle: 'classic_red',
   treeStyle: 'classic_pine',
   ferrisStyle: 'carnival_rainbow',
-  nightMode: false,
+  timeOfDay: 'day',
 };
 
 export interface SteeringInput {

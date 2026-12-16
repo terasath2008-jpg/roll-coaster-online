@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createNightDressing, type NightDressing } from '../three/nightMode';
 import { createWheelHearts, type WheelHearts } from '../three/wheelHearts';
+import { createAtmosphere, type Atmosphere } from '../three/atmosphere';
+import { createNightLights, type NightLights } from '../three/nightLights';
+import { createWindGusts, type WindGusts } from '../three/windGusts';
 import { createCoasterRider, type CoasterRider } from '../three/coasterRider';
 import type { SoundEngine } from '../audio/soundEngine';
 import { groundHeightAt, isPointOverIsland } from '../game/terrain';
@@ -151,6 +154,9 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
     const trackRendererRef = useRef<TrackRenderer | null>(null);
     const nightDressingRef = useRef<NightDressing | null>(null);
     const wheelHeartsRef = useRef<WheelHearts | null>(null);
+    const atmosphereRef = useRef<Atmosphere | null>(null);
+    const nightLightsRef = useRef<NightLights | null>(null);
+    const windRef = useRef<WindGusts | null>(null);
     const riderRef = useRef<CoasterRider | null>(null);
     const treesCtrlRef = useRef<PineTreesController | null>(null);
     const ferrisCtrlRef = useRef<FerrisWheelController | null>(null);
@@ -173,8 +179,11 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
     }, [props.settings.ferrisStyle]);
 
     useEffect(() => {
-      nightDressingRef.current?.setActive(props.settings.nightMode);
-    }, [props.settings.nightMode]);
+      const night = props.settings.timeOfDay === 'night';
+      nightDressingRef.current?.setActive(night);
+      nightLightsRef.current?.setActive(night);
+      atmosphereRef.current?.setTimeOfDay(props.settings.timeOfDay);
+    }, [props.settings.timeOfDay]);
 
     useEffect(() => {
       carCtrlRef.current?.setStyle(props.settings.carStyle);
@@ -198,6 +207,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         if (tr) {
           tr.syncNodes(finalized.nodes);
           nightDressingRef.current?.setTrackNodes(finalized.nodes);
+          atmosphereRef.current?.setTrackNodes(finalized.nodes);
           // Place arch at finishArchDistance node
           const archNode = finalized.nodes.find((n) => n.distance >= finalized.finishArchDistance) ??
             finalized.nodes[finalized.nodes.length - 1];
@@ -205,6 +215,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
           tr.setTrackVisible(true);
         }
         nightDressingRef.current?.setTrackLightsVisible(true);
+        atmosphereRef.current?.setTrackGlowVisible(true);
 
         rideRef.current = createInitialRideState(
           finalized.finishArchDistance,
@@ -227,6 +238,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         if (tr) {
           tr.setTrackVisible(true);
           nightDressingRef.current?.setTrackLightsVisible(true);
+          atmosphereRef.current?.setTrackGlowVisible(true);
           const archNode =
             finalizedNodesRef.current.find((n) => n.distance >= finishArchDistRef.current) ??
             finalizedNodesRef.current[finalizedNodesRef.current.length - 1];
@@ -263,6 +275,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
           tr.reset();
           tr.syncNodes(fresh.nodes);
           nightDressingRef.current?.setTrackNodes(fresh.nodes);
+          atmosphereRef.current?.setTrackNodes(fresh.nodes);
           const last = fresh.nodes[fresh.nodes.length - 1];
           tr.updateTip(last, fresh.x, fresh.y, fresh.z, fresh.yaw, fresh.pitch, fresh.bank, 0);
         }
@@ -327,13 +340,24 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
       const scene = new THREE.Scene();
       sceneRef.current = scene;
       scene.background = new THREE.Color('#C8EBFF');
-      scene.fog = new THREE.Fog('#CBEBFF', 115, 290);
+      const fog = new THREE.Fog('#CBEBFF', 115, 290);
+      scene.fog = fog;
 
       // Night mode (off by default): stars, string lights and fireworks, toggled in settings.
       const nightDressing = createNightDressing();
-      nightDressing.setActive(settingsRef.current.nightMode);
+      nightDressing.setActive(settingsRef.current.timeOfDay === 'night');
       scene.add(nightDressing.group);
       nightDressingRef.current = nightDressing;
+
+      // Mist and track glow, the morning sky, and the night-only moon, tents and wheel windows.
+      const atmosphere = createAtmosphere();
+      scene.add(atmosphere.group);
+      atmosphereRef.current = atmosphere;
+      const nightLights = createNightLights();
+      nightLights.setActive(settingsRef.current.timeOfDay === 'night');
+      scene.add(nightLights.group);
+      nightLightsRef.current = nightLights;
+      windRef.current = createWindGusts(() => reducedMotionRef.current);
 
       // Studio PBR reflection environment on every device
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -360,6 +384,8 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
       sun.shadow.bias = -0.0005;
       sun.shadow.normalBias = 0.02;
       scene.add(sun);
+      atmosphereRef.current?.attachLights(sun, hemi, fog);
+      atmosphereRef.current?.setTimeOfDay(settingsRef.current.timeOfDay);
 
       const rimLight = new THREE.DirectionalLight('#BDE8FF', 0.45);
       rimLight.position.set(-45, 28, -50);
@@ -378,6 +404,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
       trackRendererRef.current = trackRenderer;
       trackRenderer.syncNodes(builderRef.current.nodes);
       nightDressingRef.current?.setTrackNodes(builderRef.current.nodes);
+      atmosphereRef.current?.setTrackNodes(builderRef.current.nodes);
 
       const initialLast = builderRef.current.nodes[builderRef.current.nodes.length - 1];
       trackRenderer.updateTip(
@@ -426,6 +453,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
             return;
           }
           forestCtrlRef.current = ctrl;
+          windRef.current?.attach(ctrl.group);
           scene.add(ctrl.group);
         })
         .catch(() => {});
@@ -453,6 +481,8 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
           scene.add(hearts.group);
           wheelHeartsRef.current = hearts;
           nightDressingRef.current?.setWheel(ctrl.group);
+          nightLightsRef.current?.setWheel(ctrl.group);
+          atmosphereRef.current?.setSunrise(rawWheelBox.getCenter(new THREE.Vector3()), _startCamPos);
         })
         .catch(() => {
           if (mounted) callbacksRef.current.onDecorativeFailure('ferris');
@@ -662,6 +692,9 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         ferrisCtrlRef.current?.update(dt);
         wheelHeartsRef.current?.update(dt, elapsed);
         nightDressingRef.current?.update(dt, elapsed);
+        nightLightsRef.current?.update(dt, elapsed);
+        atmosphereRef.current?.update(dt, elapsed);
+        windRef.current?.update(dt, elapsed);
         trackRenderer.updateConfetti(dt);
 
         const curPhase = phaseRef.current;
@@ -884,6 +917,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
             // Remove visible track & finish arch from the scene on completion
             trackRenderer.setTrackVisible(false);
             nightDressingRef.current?.setTrackLightsVisible(false);
+            atmosphereRef.current?.setTrackGlowVisible(false);
             if (carCtrlRef.current) carCtrlRef.current.group.visible = false;
             callbacksRef.current.onSpeedStreakChange(0);
             callbacksRef.current.soundEngine.playCompletion();
@@ -951,6 +985,8 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         ferrisCtrlRef.current?.dispose();
         wheelHeartsRef.current?.dispose();
         nightDressingRef.current?.dispose();
+        nightLightsRef.current?.dispose();
+        atmosphereRef.current?.dispose();
         carCtrlRef.current?.dispose();
         circusCtrlRef.current?.dispose();
         animalsCtrlRef.current?.dispose();
