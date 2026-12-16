@@ -119,6 +119,9 @@ const PINE_XZ: Array<[number, number]> = [
   [-34, -30],
 ];
 const PINE_CLEAR = 2.5;
+// Circus big top (circusPandal.ts: centre -10,-26, radius 9, entrance faces +Z).
+// Nothing grows around it, so the front gate stays open.
+const CIRCUS_XZ: [number, number, number] = [-10, -26, 15];
 
 interface Placement {
   x: number;
@@ -196,6 +199,15 @@ function scatter(spec: PropSpec, rng: () => number, placed: Array<Placement & { 
       }
     }
     if (tooClose) continue;
+
+    // Inside the circus zone: use up the same two random draws an accepted prop would,
+    // so every prop outside the zone keeps its exact place.
+    const [ccx, ccz, ccr] = CIRCUS_XZ;
+    if (Math.hypot(x - ccx, z - ccz) < ccr + CLEARANCE[kind]) {
+      rng();
+      rng();
+      continue;
+    }
 
     const scale = spec.size * (0.85 + 0.3 * rng());
     const rot = rng() * Math.PI * 2;
