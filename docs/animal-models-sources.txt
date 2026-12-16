@@ -1,0 +1,18 @@
+Animal models: sources and licences (updated 2026-12-16)
+
+Cow model
+- File: src/assets/models/animals-cow-2026-12-16.glb
+- Original: "Realtime Rancher's 3D Model Pack" by lyndon (Realtime Rancher pack, cow mesh and texture).
+- Source page: https://opengameart.org/content/realtime-ranchers-3d-model-pack
+- Licence: CC0 1.0 (public domain dedication). No attribution required; credited here anyway.
+- Changes made: converted from OBJ to GLB, scaled to the game size, turned to face the +Z direction used by the game,
+  and the head split out as its own part so it can graze (head pivot at the neck).
+
+Goats
+- No suitable CC0 goat model was found, so goats are built in code (src/three/animals.ts).
+
+Birds (songbird, pigeon, stork)
+- No suitable CC0 bird model was found that could be converted, so birds are built in code (src/three/animals.ts).
+
+Other animal assets
+- None. No login-gated downloads were used.

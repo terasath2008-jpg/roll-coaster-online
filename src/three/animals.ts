@@ -1,6 +1,56 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { groundHeightAt, isPointOverIsland } from '../game/terrain';
+import cowModelUrl from '../assets/models/animals-cow-2026-12-16.glb?url';
+
+// Cow head pivot at the neck, in the model's own units (the GLB is already at the game scale).
+const COW_HEAD_PIVOT = { x: 0, y: 1.15, z: 0.7 };
+
+interface CowParts {
+  body: THREE.BufferGeometry;
+  bodyMat: THREE.Material;
+  head: THREE.BufferGeometry;
+  headMats: THREE.Material[];
+}
+
+// Loads the CC0 cow model. Resolves to null if anything is missing, so the cows just stay hidden.
+function loadCowParts(): Promise<CowParts | null> {
+  return new Promise((resolve) => {
+    new GLTFLoader().load(
+      cowModelUrl,
+      (gltf) => {
+        try {
+          gltf.scene.updateMatrixWorld(true);
+          const bodyMesh = gltf.scene.getObjectByName('body') as THREE.Mesh | undefined;
+          const headGroup = gltf.scene.getObjectByName('head');
+          if (!bodyMesh || !headGroup) return resolve(null);
+          const headMeshes: THREE.Mesh[] = [];
+          headGroup.traverse((o) => {
+            if ((o as THREE.Mesh).isMesh) headMeshes.push(o as THREE.Mesh);
+          });
+          const bodyGeo = bodyMesh.geometry.clone().applyMatrix4(bodyMesh.matrixWorld);
+          const headGeo = mergeGeometries(
+            headMeshes.map((m) => m.geometry.clone().applyMatrix4(m.matrixWorld)),
+            true
+          );
+          if (!headGeo) return resolve(null);
+          headGeo.translate(-COW_HEAD_PIVOT.x, -COW_HEAD_PIVOT.y, -COW_HEAD_PIVOT.z);
+          resolve({
+            body: bodyGeo,
+            bodyMat: bodyMesh.material as THREE.Material,
+            head: headGeo,
+            headMats: headMeshes.map((m) => m.material as THREE.Material),
+          });
+        } catch {
+          resolve(null);
+        }
+      },
+      undefined,
+      () => resolve(null)
+    );
+  });
+}
 
 // Cartoon animals built in code (no downloads): songbirds, pigeons and storks in the sky and on a
 // few pine tops, black-and-white and brown cows, and white and brown goats on the meadow.
@@ -104,10 +154,6 @@ const PINES: Array<[number, number]> = [
   [-34, -30],
 ];
 
-const COW_STYLE = {
-  bw: { base: '#FFFDF6', patch: '#222222', hoof: '#3A2E2A', tail: '#222222' },
-  brown: { base: '#A8703A', patch: '#F5E6C8', hoof: '#3A2E2A', tail: '#5A3A22' },
-};
 const GOAT_STYLE = {
   white: { base: '#F7F4EC', patch: '#8B5A2B', leg: '#8B5A2B', muzzle: '#F7F4EC' },
   brown: { base: '#9A6A3E', patch: '#F3E2BE', leg: '#4A3020', muzzle: '#F3E2BE' },
@@ -212,30 +258,33 @@ function join(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
 // Songbird, pigeon and stork: body (facing +Z) plus one wing (the hinge at the origin, extending along +X).
 function birdBody(kind: BirdKind): THREE.BufferGeometry {
   if (kind === 'songbird') {
-    const Y = '#FFC93C';
-    const O = '#FF8C42';
-    const B = '#2E86AB';
+    // Sparrow-like: brown back, cream belly, dark cap, short cone beak, fanned tail.
+    const BR = '#7A5A3C';
+    const CR = '#E9DCC0';
+    const CAP = '#4A3626';
     return join([
-      ell(Y, 0, 0, 0, 0.22, 0.2, 0.34),
-      ell(O, 0, -0.02, 0.12, 0.16, 0.14, 0.2),
-      ell(Y, 0, 0.1, 0.3, 0.17, 0.17, 0.17),
-      cone('#FF6B35', 0, 0.09, 0.5, 0.05, 0.12, Math.PI / 2),
-      ell(INK, -0.085, 0.13, 0.45, 0.03, 0.03, 0.03),
-      ell(INK, 0.085, 0.13, 0.45, 0.03, 0.03, 0.03),
-      box(B, 0, 0, -0.42, 0.14, 0.03, 0.3),
+      ell(BR, 0, 0, 0, 0.2, 0.18, 0.3),
+      ell(CR, 0, -0.07, 0.1, 0.16, 0.12, 0.2),
+      ell(BR, 0, 0.09, 0.3, 0.16, 0.16, 0.16),
+      ell(CAP, 0, 0.16, 0.3, 0.15, 0.08, 0.15),
+      cone('#3B2F2F', 0, 0.09, 0.47, 0.035, 0.1, Math.PI / 2),
+      ell(INK, -0.07, 0.12, 0.4, 0.025, 0.025, 0.025),
+      ell(INK, 0.07, 0.12, 0.4, 0.025, 0.025, 0.025),
+      box('#5A4230', 0, 0.04, -0.4, 0.13, 0.03, 0.26, -0.25),
     ]);
   }
   if (kind === 'pigeon') {
+    // Grey pigeon: green-purple neck sheen, pale head, dark tail fan, red eye ring.
     const G = '#9AA5B8';
     return join([
       ell(G, 0, 0, 0, 0.27, 0.25, 0.42),
+      ell('#7F9A8A', 0, -0.02, 0.22, 0.19, 0.17, 0.12),
       ell('#C5CEDB', 0, -0.04, 0.18, 0.2, 0.18, 0.2),
-      ell('#3FA796', 0, 0.06, 0.26, 0.16, 0.1, 0.1),
-      ell('#7C8AA0', 0, 0.1, 0.42, 0.15, 0.15, 0.15),
-      cone('#F2C14E', 0, 0.08, 0.58, 0.03, 0.08, Math.PI / 2),
-      ell('#F28C28', -0.08, 0.15, 0.52, 0.03, 0.03, 0.03),
-      ell('#F28C28', 0.08, 0.15, 0.52, 0.03, 0.03, 0.03),
-      box('#5C6B85', 0, -0.02, -0.6, 0.3, 0.04, 0.4),
+      ell('#B9C2D0', 0, 0.1, 0.42, 0.15, 0.15, 0.15),
+      cone('#3A3F4A', 0, 0.08, 0.58, 0.025, 0.07, Math.PI / 2),
+      ell('#B83A3A', -0.06, 0.14, 0.5, 0.03, 0.03, 0.03),
+      ell('#B83A3A', 0.06, 0.14, 0.5, 0.03, 0.03, 0.03),
+      box('#4F5A6E', 0, 0.02, -0.62, 0.3, 0.035, 0.36, -0.2),
     ]);
   }
   const W = '#FCFCF8';
@@ -260,84 +309,41 @@ function cyl(color: string, x: number, y: number, z: number, r: number, h: numbe
 
 function birdWing(kind: BirdKind, side: 1 | -1): THREE.BufferGeometry {
   const s = SHOULDER[kind];
-  const colour = kind === 'songbird' ? '#2E86AB' : kind === 'pigeon' ? '#6D7C97' : '#6B4226';
+  const colour = kind === 'songbird' ? '#6A4D33' : kind === 'pigeon' ? '#6D7C97' : '#6B4226';
   return box(colour, (side * s.len) / 2, 0, 0, s.len, 0.05, s.wide);
-}
-
-// Cow: body and legs (static), head (pivot at the neck, so it can graze).
-function cowBody(v: 'bw' | 'brown'): THREE.BufferGeometry {
-  const s = COW_STYLE[v];
-  const parts = [
-    ell(s.base, 0, 1.3, 0, 0.62, 0.5, 1.0),
-    box(s.base, 0.42, 0.45, 0.62, 0.24, 0.9, 0.24),
-    box(s.base, -0.42, 0.45, 0.62, 0.24, 0.9, 0.24),
-    box(s.base, 0.42, 0.45, -0.62, 0.24, 0.9, 0.24),
-    box(s.base, -0.42, 0.45, -0.62, 0.24, 0.9, 0.24),
-    box(s.hoof, 0.42, 0.06, 0.62, 0.26, 0.12, 0.26),
-    box(s.hoof, -0.42, 0.06, 0.62, 0.26, 0.12, 0.26),
-    box(s.hoof, 0.42, 0.06, -0.62, 0.26, 0.12, 0.26),
-    box(s.hoof, -0.42, 0.06, -0.62, 0.26, 0.12, 0.26),
-    box(s.base, 0, 1.35, -1.02, 0.07, 0.8, 0.07, 0.3, 0, 0),
-    ell(s.tail, 0, 0.92, -1.06, 0.09, 0.12, 0.09),
-  ];
-  if (v === 'bw') {
-    parts.push(
-      ell(s.patch, 0.4, 1.45, 0.35, 0.36, 0.3, 0.4),
-      ell(s.patch, -0.42, 1.2, -0.3, 0.3, 0.3, 0.36),
-      ell(s.patch, 0.3, 1.2, -0.7, 0.3, 0.28, 0.25)
-    );
-  } else {
-    parts.push(ell(s.patch, 0, 0.92, 0.05, 0.5, 0.22, 0.85));
-  }
-  return join(parts);
-}
-
-function cowHead(v: 'bw' | 'brown'): THREE.BufferGeometry {
-  const s = COW_STYLE[v];
-  const parts = [
-    box(s.base, 0, -0.02, 0.3, 0.66, 0.62, 0.72),
-    box(PINK, 0, -0.12, 0.7, 0.5, 0.34, 0.2),
-    box(INK, -0.22, 0.1, 0.665, 0.09, 0.09, 0.03),
-    box(INK, 0.22, 0.1, 0.665, 0.09, 0.09, 0.03),
-    box(s.base, 0.4, 0.2, 0.22, 0.2, 0.1, 0.08),
-    box(s.base, -0.4, 0.2, 0.22, 0.2, 0.1, 0.08),
-    cone(HORN, 0.22, 0.42, 0.2, 0.05, 0.2, 0, 0, -0.4),
-    cone(HORN, -0.22, 0.42, 0.2, 0.05, 0.2, 0, 0, 0.4),
-  ];
-  if (v === 'bw') parts.push(box(s.patch, 0, 0.27, 0.32, 0.7, 0.2, 0.46));
-  return join(parts);
 }
 
 // Goat: body and legs (static), head (pivot at the neck).
 function goatBody(v: 'white' | 'brown'): THREE.BufferGeometry {
   const s = GOAT_STYLE[v];
   const parts = [
-    ell(s.base, 0, 0.95, 0, 0.36, 0.34, 0.6),
-    box(s.leg, 0.2, 0.35, 0.4, 0.14, 0.7, 0.14),
-    box(s.leg, -0.2, 0.35, 0.4, 0.14, 0.7, 0.14),
-    box(s.leg, 0.2, 0.35, -0.4, 0.14, 0.7, 0.14),
-    box(s.leg, -0.2, 0.35, -0.4, 0.14, 0.7, 0.14),
-    box(s.base, 0, 1.18, -0.58, 0.07, 0.16, 0.07, -0.5, 0, 0),
+    ell(s.base, 0, 0.9, -0.02, 0.3, 0.27, 0.56), // barrel
+    ell(s.base, 0, 0.98, 0.3, 0.2, 0.2, 0.22), // chest
+    cyl(s.base, 0, 1.05, 0.36, 0.13, 0.46, 0.6, 0, 0), // neck, leaning forward
+    cyl(s.base, 0, 1.0, -0.6, 0.05, 0.22, -0.5, 0, 0), // short upturned tail
+    cyl(s.leg, 0.17, 0.36, 0.4, 0.055, 0.72),
+    cyl(s.leg, -0.17, 0.36, 0.4, 0.055, 0.72),
+    cyl(s.leg, 0.17, 0.36, -0.4, 0.055, 0.72),
+    cyl(s.leg, -0.17, 0.36, -0.4, 0.055, 0.72),
   ];
-  if (v === 'brown') parts.push(ell(s.patch, 0, 0.8, 0.02, 0.3, 0.14, 0.5));
+  if (v === 'brown') parts.push(ell(s.patch, 0, 0.84, 0.02, 0.28, 0.13, 0.48));
   return join(parts);
 }
 
 function goatHead(v: 'white' | 'brown'): THREE.BufferGeometry {
   const s = GOAT_STYLE[v];
   const parts = [
-    box(s.base, 0, 0.1, 0.18, 0.34, 0.38, 0.46),
-    box(s.muzzle, 0, -0.05, 0.47, 0.28, 0.2, 0.24),
-    box('#2B1B12', 0, -0.02, 0.6, 0.12, 0.1, 0.04),
-    box(s.patch, 0, -0.24, 0.44, 0.08, 0.22, 0.08),
-    cone(HORN, 0.12, 0.36, 0.1, 0.05, 0.3, -0.5, 0, -0.2),
-    cone(HORN, -0.12, 0.36, 0.1, 0.05, 0.3, -0.5, 0, 0.2),
-    box(s.base, 0.22, 0.14, 0.05, 0.2, 0.07, 0.1, 0, 0, -0.5),
-    box(s.base, -0.22, 0.14, 0.05, 0.2, 0.07, 0.1, 0, 0, 0.5),
-    box(INK, 0.1, 0.16, 0.42, 0.05, 0.05, 0.03),
-    box(INK, -0.1, 0.16, 0.42, 0.05, 0.05, 0.03),
+    ell(s.base, 0, 0.12, 0.18, 0.17, 0.19, 0.24), // skull
+    ell(s.muzzle, 0, -0.02, 0.42, 0.13, 0.11, 0.2), // muzzle
+    box('#2B1B12', 0, -0.01, 0.6, 0.1, 0.08, 0.04), // nose
+    box(s.patch, 0, -0.27, 0.4, 0.05, 0.2, 0.05), // beard
+    cone(HORN, 0.1, 0.3, 0.02, 0.035, 0.28, -0.6, 0, -0.3),
+    cone(HORN, -0.1, 0.3, 0.02, 0.035, 0.28, -0.6, 0, 0.3),
+    box(s.base, 0.22, 0.1, 0.0, 0.2, 0.06, 0.08, 0, 0, -0.5), // ears
+    box(s.base, -0.22, 0.1, 0.0, 0.2, 0.06, 0.08, 0, 0, 0.5),
+    box(INK, 0.165, 0.14, 0.28, 0.03, 0.04, 0.04), // eyes on the skull side
+    box(INK, -0.165, 0.14, 0.28, 0.03, 0.04, 0.04),
   ];
-  if (v === 'white') parts.push(box(s.patch, 0, 0.31, 0.2, 0.36, 0.1, 0.36));
   return join(parts);
 }
 
@@ -471,6 +477,7 @@ export function createAnimals(): AnimalsController {
   const placed: Array<{ x: number; z: number }> = [];
   const grazers: Grazer[] = [];
   const grazerMeshes = new Map<string, { body: THREE.InstancedMesh; head: THREE.InstancedMesh; items: Grazer[] }>();
+  const cowMeshes: Array<{ body: THREE.InstancedMesh; head: THREE.InstancedMesh }> = [];
   const addGrazers = (kind: 'cow' | 'goat', counts: number[], minGap: number) => {
     counts.forEach((n, variant) => {
       const items: Grazer[] = [];
@@ -508,22 +515,44 @@ export function createAnimals(): AnimalsController {
       const key = `${kind}-${variant}`;
       const variantName = kind === 'cow' ? (variant === 0 ? 'bw' : 'brown') : variant === 0 ? 'white' : 'brown';
       const body = makeMesh(
-        kind === 'cow' ? cowBody(variantName as 'bw' | 'brown') : goatBody(variantName as 'white' | 'brown'),
+        kind === 'cow' ? new THREE.BufferGeometry() : goatBody(variantName as 'white' | 'brown'),
         count,
         `${kind}-${variantName}-body`,
         true
       );
       const head = makeMesh(
-        kind === 'cow' ? cowHead(variantName as 'bw' | 'brown') : goatHead(variantName as 'white' | 'brown'),
+        kind === 'cow' ? new THREE.BufferGeometry() : goatHead(variantName as 'white' | 'brown'),
         count,
         `${kind}-${variantName}-head`,
         true
       );
+      if (kind === 'cow') {
+        // Hidden until the cow model has loaded (see loadCowParts below).
+        body.visible = false;
+        head.visible = false;
+        cowMeshes.push({ body, head });
+      }
       grazerMeshes.set(key, { body, head, items });
     });
   };
   addGrazers('cow', COW_COUNT, 3.2);
   addGrazers('goat', GOAT_COUNT, 2.6);
+
+  // Swap the placeholder cows for the real model as soon as it arrives.
+  const loadedMaterials: THREE.Material[] = [];
+  void loadCowParts().then((parts) => {
+    if (!parts) return;
+    geometries.push(parts.body, parts.head);
+    loadedMaterials.push(parts.bodyMat, ...parts.headMats);
+    for (const { body, head } of cowMeshes) {
+      body.geometry = parts.body;
+      body.material = parts.bodyMat;
+      body.visible = true;
+      head.geometry = parts.head;
+      head.material = parts.headMats;
+      head.visible = true;
+    }
+  });
 
   // Per-frame scratch objects (reused, so no allocation in the loop).
   const frustum = new THREE.Frustum();
@@ -644,11 +673,13 @@ export function createAnimals(): AnimalsController {
         body.setMatrixAt(g.slot, mBody);
 
         const isCow = g.kind === 'cow';
-        const pitch = isCow ? 0.32 + 0.2 * Math.sin(0.8 * t + g.phase) : 0.45 + 0.25 * Math.sin(0.9 * t + g.phase);
+        // Cows graze with the head well down and swing it slowly; goats glance up and down.
+        const pitch = isCow ? 0.55 + 0.25 * Math.sin(0.8 * t + g.phase) : 0.45 + 0.25 * Math.sin(0.9 * t + g.phase);
         const turn = 0.18 * Math.sin(0.45 * t + g.phase * 1.7);
         euler.set(pitch, turn, 0, 'YXZ');
         qPart.setFromEuler(euler);
-        vShoulder.set(0, isCow ? 1.6 : 1.15, isCow ? 0.92 : 0.45);
+        if (isCow) vShoulder.set(COW_HEAD_PIVOT.x, COW_HEAD_PIVOT.y, COW_HEAD_PIVOT.z);
+        else vShoulder.set(0, 1.15, 0.45);
         mLocal.compose(vShoulder, qPart, ONE);
         mOut.multiplyMatrices(mBody, mLocal);
         head.setMatrixAt(g.slot, mOut);
@@ -669,6 +700,10 @@ export function createAnimals(): AnimalsController {
       for (const im of meshes) im.dispose();
       for (const g of geometries) g.dispose();
       material.dispose();
+      for (const m of loadedMaterials) {
+        (m as THREE.MeshStandardMaterial).map?.dispose();
+        m.dispose();
+      }
     },
   };
 }
