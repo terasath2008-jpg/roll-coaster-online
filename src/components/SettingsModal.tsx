@@ -187,6 +187,7 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
               >
                 <option value="day">Day</option>
                 <option value="morning">Morning</option>
+                <option value="evening">Golden hour</option>
                 <option value="night">Night</option>
               </select>
             </div>

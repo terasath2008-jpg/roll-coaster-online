@@ -7,6 +7,8 @@ import type { TimeOfDay, TrackNode } from '../game/types';
  * (it reads as a soft light through the fog), and the morning look: a warm orange sky dome,
  * a sunrise just beyond the Ferris wheel, and warmer light. Built in code with shared
  * textures and a few sprites. Day is the default; the morning parts are hidden then.
+ * Golden hour (evening) lowers the sun for longer shadows and warms the sky and haze.
+ * Rain (from weather.ts) dims the sun and sky and darkens the wet ground tone.
  */
 
 export interface Atmosphere {
@@ -14,6 +16,8 @@ export interface Atmosphere {
   /** Hands over the scene's sun, fill light and fog so morning can warm them (day restores them). */
   attachLights: (sun: THREE.DirectionalLight, hemi: THREE.HemisphereLight, fog: THREE.Fog) => void;
   setTimeOfDay: (mode: TimeOfDay) => void;
+  /** 0 = clear, 1 = full rain. Dims the sun and sky and greys the haze. */
+  setRainLevel: (level: number) => void;
   /** Places the sunrise just beyond the Ferris wheel, as seen from the start view. */
   setSunrise: (wheelCentre: THREE.Vector3, viewFrom: THREE.Vector3) => void;
   setTrackNodes: (nodes: TrackNode[]) => void;
@@ -41,6 +45,22 @@ const DAY_MIST = new THREE.Color('#FFFFFF');
 const SKY_TOP = new THREE.Color('#FFE6C2');
 const SKY_MID = new THREE.Color('#FFC48C');
 const SKY_HORIZON = new THREE.Color('#FF8F4F');
+
+// Golden hour (evening): a low warm sun, a warm haze and a warm sky gradient.
+const GOLDEN_SUN = { color: new THREE.Color('#FFB36B'), intensity: 1.2 };
+const GOLDEN_HEMI = { sky: new THREE.Color('#FFD6A3'), ground: new THREE.Color('#7A5A34') };
+const GOLDEN_FOG = new THREE.Color('#F4C793');
+const GOLDEN_MIST = new THREE.Color('#FFD9B0');
+const GOLDEN_TOP = new THREE.Color('#FFF0D6');
+const GOLDEN_MID = new THREE.Color('#FFD08E');
+const GOLDEN_HORIZON = new THREE.Color('#FF9A5C');
+const GOLDEN_SUN_ELEVATION = 0.36; // radians, about 21 degrees above the horizon
+
+// Rain: the sun and sky dim, the haze greys and the ground turns to a wet, darker tone.
+const RAIN_FOG = new THREE.Color('#8FA2B4');
+const RAIN_GROUND = new THREE.Color('#2F4A3A');
+const RAIN_SUN_DIM = 0.45; // share of the sun's light lost at full rain
+const RAIN_HEMI_DIM = 0.25;
 
 function mulberry(seed: number): () => number {
   let a = seed >>> 0;
@@ -159,6 +179,31 @@ export function createAtmosphere(): Atmosphere {
   group.add(dome);
   disposables.push(domeGeo, domeMat);
 
+  // Golden hour sky: the same gradient dome, in warm evening colours (shown in evening only).
+  const goldenGeo = new THREE.SphereGeometry(DOME_RADIUS, 32, 16);
+  const goldenCol = new Float32Array(goldenGeo.attributes.position.count * 3);
+  const goldenPos = goldenGeo.attributes.position;
+  for (let i = 0; i < goldenPos.count; i++) {
+    const t = Math.min(1, Math.max(0, goldenPos.getY(i) / DOME_RADIUS));
+    if (t < 0.45) c.copy(GOLDEN_HORIZON).lerp(GOLDEN_MID, t / 0.45);
+    else c.copy(GOLDEN_MID).lerp(GOLDEN_TOP, (t - 0.45) / 0.55);
+    goldenCol[i * 3] = c.r;
+    goldenCol[i * 3 + 1] = c.g;
+    goldenCol[i * 3 + 2] = c.b;
+  }
+  goldenGeo.setAttribute('color', new THREE.BufferAttribute(goldenCol, 3));
+  const goldenMat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  const goldenDome = new THREE.Mesh(goldenGeo, goldenMat);
+  goldenDome.renderOrder = 1;
+  goldenDome.visible = false;
+  group.add(goldenDome);
+  disposables.push(goldenGeo, goldenMat);
+
   // Sunrise: a warm glowing disc sitting on the horizon behind the Ferris wheel.
   const sunTex = softTexture([
     [0, 'rgba(255,252,230,1)'],
@@ -187,25 +232,38 @@ export function createAtmosphere(): Atmosphere {
   let hemi: THREE.HemisphereLight | null = null;
   let fog: THREE.Fog | null = null;
   let mode: TimeOfDay = 'day';
+  let rain = 0;
+  // The sun's day position (kept so day and morning restore it) and its low golden-hour position.
+  let daySunPos: THREE.Vector3 | null = null;
+  let goldenSunPos: THREE.Vector3 | null = null;
 
-  const applyMode = () => {
+  // Sets the scene's lights, fog and sky for the current time of day and rain level.
+  // At zero rain the values are exactly the time-of-day values.
+  const applyLights = () => {
     const morning = mode === 'morning';
+    const golden = mode === 'evening';
     dome.visible = morning;
+    goldenDome.visible = golden;
     sunSprite.visible = morning;
-    mistMat.color.copy(morning ? MORNING_MIST : DAY_MIST);
-    glowBase = mode === 'night' ? 0.6 : morning ? 0.3 : 0.35;
+    mistMat.color.copy(morning ? MORNING_MIST : golden ? GOLDEN_MIST : DAY_MIST);
+    glowBase = mode === 'night' ? 0.6 : morning || golden ? 0.3 : 0.35;
     if (sun) {
-      const k = morning ? MORNING_SUN : DAY_SUN;
+      const k = golden ? GOLDEN_SUN : morning ? MORNING_SUN : DAY_SUN;
       sun.color.copy(k.color);
-      sun.intensity = k.intensity;
+      sun.intensity = k.intensity * (1 - RAIN_SUN_DIM * rain);
+      const pos = golden ? goldenSunPos : daySunPos;
+      if (pos) sun.position.copy(pos);
     }
     if (hemi) {
-      const k = morning ? MORNING_HEMI : DAY_HEMI;
+      const k = golden ? GOLDEN_HEMI : morning ? MORNING_HEMI : DAY_HEMI;
       hemi.color.copy(k.sky);
-      hemi.groundColor.copy(k.ground);
-      hemi.intensity = DAY_HEMI.intensity;
+      hemi.groundColor.copy(k.ground).lerp(RAIN_GROUND, 0.8 * rain);
+      hemi.intensity = DAY_HEMI.intensity * (1 - RAIN_HEMI_DIM * rain);
     }
-    if (fog) fog.color.copy(morning ? MORNING_FOG : DAY_FOG);
+    if (fog) {
+      const base = golden ? GOLDEN_FOG : morning ? MORNING_FOG : DAY_FOG;
+      fog.color.copy(base).lerp(RAIN_FOG, 0.85 * rain);
+    }
   };
 
   return {
@@ -214,11 +272,21 @@ export function createAtmosphere(): Atmosphere {
       sun = s;
       hemi = h;
       fog = f;
-      applyMode();
+      // Golden hour keeps the day's sun direction and length, but lowers it towards the horizon.
+      daySunPos = s.position.clone();
+      const len = daySunPos.length();
+      const horiz = Math.hypot(daySunPos.x, daySunPos.z) || 1;
+      const k = (len * Math.cos(GOLDEN_SUN_ELEVATION)) / horiz;
+      goldenSunPos = new THREE.Vector3(daySunPos.x * k, len * Math.sin(GOLDEN_SUN_ELEVATION), daySunPos.z * k);
+      applyLights();
     },
     setTimeOfDay: (m) => {
       mode = m;
-      applyMode();
+      applyLights();
+    },
+    setRainLevel: (level) => {
+      rain = Math.min(1, Math.max(0, level));
+      applyLights();
     },
     setSunrise: (wheelCentre, viewFrom) => {
       // Straight on from the start view, through the wheel, so the wheel sits in front of the sun.

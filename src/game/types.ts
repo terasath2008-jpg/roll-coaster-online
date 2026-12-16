@@ -5,7 +5,7 @@ export type CameraMode = 'third' | 'first';
 export type CarStyle = 'classic_red' | 'sky_blue' | 'sunny_gold';
 export type TreeStyle = 'classic_pine' | 'emerald_meadow' | 'autumn_grove';
 export type FerrisStyle = 'carnival_rainbow' | 'sunset_coral' | 'mint_sky';
-export type TimeOfDay = 'day' | 'morning' | 'night';
+export type TimeOfDay = 'day' | 'morning' | 'evening' | 'night';
 
 export interface CreatorSettings {
   buildingSpeed: number; // default 5.2, range 2..10

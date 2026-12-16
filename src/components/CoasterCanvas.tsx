@@ -6,6 +6,7 @@ import { createWheelHearts, type WheelHearts } from '../three/wheelHearts';
 import { createAtmosphere, type Atmosphere } from '../three/atmosphere';
 import { createNightLights, type NightLights } from '../three/nightLights';
 import { createWindGusts, type WindGusts } from '../three/windGusts';
+import { createWeather, type Weather } from '../three/weather';
 import { createCoasterRider, type CoasterRider } from '../three/coasterRider';
 import type { SoundEngine } from '../audio/soundEngine';
 import { groundHeightAt, isPointOverIsland } from '../game/terrain';
@@ -162,6 +163,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
     const atmosphereRef = useRef<Atmosphere | null>(null);
     const nightLightsRef = useRef<NightLights | null>(null);
     const windRef = useRef<WindGusts | null>(null);
+    const weatherRef = useRef<Weather | null>(null);
     const riderRef = useRef<CoasterRider | null>(null);
     const treesCtrlRef = useRef<PineTreesController | null>(null);
     const ferrisCtrlRef = useRef<FerrisWheelController | null>(null);
@@ -379,6 +381,11 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
       scene.add(nightLights.group);
       nightLightsRef.current = nightLights;
       windRef.current = createWindGusts(() => reducedMotionRef.current);
+
+      // Rain day (rolled once at page start; the player cannot choose it) and the rainbow after it.
+      const weather = createWeather((level) => atmosphereRef.current?.setRainLevel(level));
+      scene.add(weather.group);
+      weatherRef.current = weather;
 
       // Studio PBR reflection environment on every device
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -722,6 +729,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         nightLightsRef.current?.update(dt, elapsed);
         atmosphereRef.current?.update(dt, elapsed);
         windRef.current?.update(dt, elapsed);
+        weatherRef.current?.update(dt, elapsed);
         trackRenderer.updateConfetti(dt);
 
         const curPhase = phaseRef.current;
@@ -1050,6 +1058,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         nightDressingRef.current?.dispose();
         nightLightsRef.current?.dispose();
         atmosphereRef.current?.dispose();
+        weatherRef.current?.dispose();
         carCtrlRef.current?.dispose();
         circusCtrlRef.current?.dispose();
         animalsCtrlRef.current?.dispose();
