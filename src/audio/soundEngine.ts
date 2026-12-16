@@ -153,6 +153,27 @@ export class SoundEngine {
     noise.stop(now + duration);
   }
 
+  /** A quick happy "woo-hoo" for a big banked turn. */
+  public playWahoo(): void {
+    if (!this.settings.rushSoundsEnabled || !this.ctx) return;
+    if (this.ctx.state !== 'running') return;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(460, now);
+    osc.frequency.exponentialRampToValueAtTime(930, now + 0.22);
+    osc.frequency.exponentialRampToValueAtTime(720, now + 0.46);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.52);
+  }
+
   public playCompletion(): void {
     if (!this.settings.completionSoundEnabled || !this.ctx) return;
     if (this.ctx.state !== 'running') return;

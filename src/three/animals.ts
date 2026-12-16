@@ -10,7 +10,8 @@ import { groundHeightAt, isPointOverIsland } from '../game/terrain';
 
 export interface AnimalsController {
   group: THREE.Group;
-  update: (elapsed: number, camera: THREE.Camera) => void;
+  /** car: the coaster car's position while riding (animals nearby startle), or null. */
+  update: (elapsed: number, camera: THREE.Camera, car?: THREE.Vector3 | null) => void;
   dispose: () => void;
 }
 
@@ -354,6 +355,7 @@ interface Bird {
   py: number;
   pz: number;
   perchYaw: number;
+  scaredAt: number;
 }
 
 interface Grazer {
@@ -366,6 +368,19 @@ interface Grazer {
   yaw: number;
   scale: number;
   phase: number;
+  scaredAt: number;
+  fromX: number;
+  fromZ: number;
+}
+
+// How long a startled animal keeps reacting, and how close the coaster must pass.
+const SCARE_TIME = 3.5;
+const SCARE_RANGE = 11;
+
+// 0 when calm, rising quickly to 1 when startled, then easing back over SCARE_TIME.
+function scareAmount(age: number): number {
+  if (age < 0 || age >= SCARE_TIME) return 0;
+  return Math.min(1, age * 3) * (1 - age / SCARE_TIME);
 }
 
 export function createAnimals(): AnimalsController {
@@ -417,6 +432,7 @@ export function createAnimals(): AnimalsController {
         py: 0,
         pz: 0,
         perchYaw: 0,
+        scaredAt: -99,
       });
     }
   }
@@ -436,6 +452,7 @@ export function createAnimals(): AnimalsController {
       py: top,
       pz: p.z,
       perchYaw: rng() * Math.PI * 2,
+      scaredAt: -99,
     });
   }
 
@@ -480,6 +497,9 @@ export function createAnimals(): AnimalsController {
           yaw: rng() * Math.PI * 2,
           scale: kind === 'cow' ? 0.95 + 0.15 * rng() : 0.9 + 0.2 * rng(),
           phase: rng() * Math.PI * 2,
+          scaredAt: -99,
+          fromX: 0,
+          fromZ: 0,
         };
         items.push(item);
         grazers.push(item);
@@ -520,7 +540,7 @@ export function createAnimals(): AnimalsController {
   const euler = new THREE.Euler();
 
   // force = true poses every instance (used once at creation so none sits at the origin).
-  const update = (t: number, camera: THREE.Camera, force = false) => {
+  const update = (t: number, camera: THREE.Camera, car: THREE.Vector3 | null = null, force = false) => {
     camera.updateMatrixWorld();
     projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projView);
@@ -535,6 +555,10 @@ export function createAnimals(): AnimalsController {
       let roll = 0;
       const flap = FLAP[b.kind];
       let wing = 0.04 * Math.sin(1.6 * t + b.phase);
+      if (car && !b.fly && Math.hypot(px - car.x, pz - car.z) < SCARE_RANGE && t - b.scaredAt > SCARE_TIME) {
+        b.scaredAt = t;
+      }
+      const scare = scareAmount(t - b.scaredAt);
       if (b.fly) {
         const th = b.phase + b.omega * t;
         px = b.cx + b.radius * Math.cos(th);
@@ -545,6 +569,11 @@ export function createAnimals(): AnimalsController {
         yaw = Math.atan2(dx, dz);
         roll = -Math.sign(b.omega) * 0.28;
         wing = flap.amp * Math.sin(flap.speed * t + b.phase);
+      }
+      if (scare > 0) {
+        // Startled perched birds jump up and flap (only perched birds can be startled).
+        py += scare * (4.5 + 0.8 * Math.sin(9 * t + b.phase));
+        wing = 0.75 * scare * Math.sin(16 * t + b.phase) + wing * (1 - scare);
       }
       sphere.center.set(px, py, pz);
       sphere.radius = 2.5 * BIRD_SCALE[b.kind];
@@ -582,12 +611,34 @@ export function createAnimals(): AnimalsController {
     // Cows and goats: a slow graze (head dips and turns); goats dip a little more.
     for (const { body, head, items } of grazerMeshes.values()) {
       for (const g of items) {
-        sphere.center.set(g.x, g.y + 1, g.z);
+        if (car && Math.hypot(g.x - car.x, g.z - car.z) < SCARE_RANGE && t - g.scaredAt > SCARE_TIME) {
+          g.scaredAt = t;
+          g.fromX = car.x;
+          g.fromZ = car.z;
+        }
+        // Startled grazers run a few steps straight away from the coaster and bounce as they go.
+        const scare = scareAmount(t - g.scaredAt);
+        let gx = g.x;
+        let gy = g.y;
+        let gz = g.z;
+        let yaw = g.yaw;
+        if (scare > 0) {
+          let dx = g.x - g.fromX;
+          let dz = g.z - g.fromZ;
+          const len = Math.hypot(dx, dz) || 1;
+          dx /= len;
+          dz /= len;
+          gx += dx * scare * 3.2;
+          gz += dz * scare * 3.2;
+          gy += Math.abs(Math.sin(t * 10 + g.phase)) * 0.18 * scare;
+          yaw = Math.atan2(dx, dz);
+        }
+        sphere.center.set(gx, gy + 1, gz);
         sphere.radius = 2.6 * g.scale;
         if (outside(sphere)) continue;
 
-        vPos.set(g.x, g.y, g.z);
-        qBody.setFromAxisAngle(AXIS_Y, g.yaw);
+        vPos.set(gx, gy, gz);
+        qBody.setFromAxisAngle(AXIS_Y, yaw);
         vScale.set(g.scale, g.scale, g.scale);
         mBody.compose(vPos, qBody, vScale);
         body.setMatrixAt(g.slot, mBody);
@@ -608,7 +659,7 @@ export function createAnimals(): AnimalsController {
   };
 
   // One full pose pass at creation, so no instance is left at the identity matrix.
-  update(0, new THREE.PerspectiveCamera(), true);
+  update(0, new THREE.PerspectiveCamera(), null, true);
 
   return {
     group,
