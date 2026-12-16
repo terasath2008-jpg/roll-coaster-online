@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { groundHeightAt, isPointOverIsland, islandRadiusAtAngle } from '../game/terrain';
 import { FAIR_DISCS, FAIR_SEGMENTS } from './fairProps';
+import { isInSceneryZone } from './sceneryZones';
 import tree01Url from '../forest/models/tree-01_col.glb?url';
 import tree03Url from '../forest/models/tree-03_col.glb?url';
 import tree05Url from '../forest/models/tree-05_col.glb?url';
@@ -213,6 +214,15 @@ function scatter(spec: PropSpec, rng: () => number, placed: Array<Placement & { 
     // so every prop outside the zone keeps its exact place.
     const [ccx, ccz, ccr] = CIRCUS_XZ;
     if (Math.hypot(x - ccx, z - ccz) < ccr + CLEARANCE[kind]) {
+      rng();
+      rng();
+      continue;
+    }
+
+    // Inside the waterfall, river, bridge or sheep field: same two draws, no prop kept.
+    // The spot still counts in `placed`, so every prop outside these zones keeps its place.
+    if (isInSceneryZone(x, z, CLEARANCE[kind])) {
+      placed.push({ x, y: 0, z, rot: 0, scale: 0, kind, spacing });
       rng();
       rng();
       continue;

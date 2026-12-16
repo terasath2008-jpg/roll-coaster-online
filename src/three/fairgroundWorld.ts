@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { groundHeightAt, islandRadiusAtAngle } from '../game/terrain';
 import { STATION_START } from '../game/trackMath';
+import { createWaterScenery } from './waterScenery';
+import { createSheepAndKids } from './sheepKids';
 
 export interface CloudItem {
   group: THREE.Group;
@@ -572,6 +574,12 @@ export function createBasicFairground(scene: THREE.Scene): FairgroundWorld {
     root.add(c.group);
   }
 
+  // Scenery: waterfall with pool, river with footbridge, and the sheep field with kids.
+  const waterScenery = createWaterScenery();
+  root.add(waterScenery.group);
+  const sheepKids = createSheepAndKids();
+  root.add(sheepKids.group);
+
   scene.add(root);
 
   return {
@@ -585,6 +593,8 @@ export function createBasicFairground(scene: THREE.Scene): FairgroundWorld {
           c.group.position.x = -c.rangeX;
         }
       }
+      waterScenery.update(elapsed);
+      sheepKids.update(elapsed);
     },
     dispose: () => {
       scene.remove(root);
