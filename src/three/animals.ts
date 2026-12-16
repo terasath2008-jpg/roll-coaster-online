@@ -68,6 +68,8 @@ export interface AnimalsController {
   group: THREE.Group;
   /** car: the coaster car's position while riding (animals nearby startle), or null. */
   update: (elapsed: number, camera: THREE.Camera, car?: THREE.Vector3 | null) => void;
+  /** Live ground positions of the cows and goats (read only, for walkers keeping clear). */
+  grazerSpots: () => ReadonlyArray<{ x: number; z: number }>;
   dispose: () => void;
 }
 
@@ -800,6 +802,7 @@ export function createAnimals(): AnimalsController {
   return {
     group,
     update,
+    grazerSpots: () => grazers,
     dispose: () => {
       group.removeFromParent();
       for (const im of meshes) im.dispose();

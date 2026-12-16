@@ -10,6 +10,7 @@ import {
 } from './components/Icons';
 import { SettingsModal } from './components/SettingsModal';
 import { SpeedStreaks } from './components/SpeedStreaks';
+import { WalkJoystick } from './components/WalkJoystick';
 import { INITIAL_STRAIGHT_PIECES } from './game/trackMath';
 import { enterLandscapeFullscreen, exitFullscreenAndUnlock, isUprightTouchScreen } from './game/landscape';
 import {
@@ -36,6 +37,8 @@ export default function App() {
   const [settings, setSettings] = useState<CreatorSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [turnHint, setTurnHint] = useState<boolean>(false);
+  // Free walk mode (on foot, building phase only). Separate from the ride.
+  const [walking, setWalking] = useState<boolean>(false);
   const [failedAssets, setFailedAssets] = useState<DecorativeAssetKey[]>([]);
   const [pressedDir, setPressedDir] = useState<Record<keyof SteeringInput, boolean>>({
     left: false,
@@ -159,8 +162,35 @@ export default function App() {
   const handleFinish = () => {
     soundEngine.unlock();
     soundEngine.playClick(1.25);
+    setWalking(false);
     canvasRef.current?.finishBuilding();
   };
+
+  const handleWalk = () => {
+    soundEngine.unlock();
+    soundEngine.playClick(1.1);
+    canvasRef.current?.setWalkMode(true);
+    setWalking(true);
+  };
+
+  const handleRideBack = () => {
+    soundEngine.unlock();
+    soundEngine.playClick(1.1);
+    canvasRef.current?.setWalkMode(false);
+    setWalking(false);
+  };
+
+  const handleWalkStick = useCallback((x: number, y: number) => {
+    canvasRef.current?.setWalkStick(x, y);
+  }, []);
+
+  // Walking can only be on while building; leave walk mode whenever the phase changes.
+  useEffect(() => {
+    if (phase !== 'building' && walking) {
+      canvasRef.current?.setWalkMode(false);
+      setWalking(false);
+    }
+  }, [phase, walking]);
 
   const handleRideAgain = () => {
     soundEngine.unlock();
@@ -281,6 +311,7 @@ export default function App() {
               <span>Fit</span>
             </button>
 
+            {!walking && (
             <button
               type="button"
               onClick={handleToggleCamera}
@@ -289,7 +320,9 @@ export default function App() {
               <CameraIcon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
               <span>{cameraMode === 'third' ? '3rd Person' : '1st Person'}</span>
             </button>
+            )}
 
+            {!walking && (
             <button
               type="button"
               aria-label="Zoom out"
@@ -298,7 +331,9 @@ export default function App() {
             >
               -
             </button>
+            )}
 
+            {!walking && (
             <button
               type="button"
               aria-label="Zoom in"
@@ -307,6 +342,7 @@ export default function App() {
             >
               +
             </button>
+            )}
           </div>
         </div>
 
@@ -320,7 +356,9 @@ export default function App() {
         {/* Bottom Row */}
         <div className="flex items-end justify-between gap-2 sm:gap-4">
           {/* Bottom Left: Steering pad during construction OR On the ride status during ride */}
-          {phase === 'building' && (
+          {phase === 'building' && walking && <WalkJoystick onStick={handleWalkStick} />}
+
+          {phase === 'building' && !walking && (
             <div className="toy-panel rounded-3xl p-2.5 sm:p-3.5 pointer-events-auto text-[#2B2118]">
               <div className="font-display text-xs sm:text-sm font-bold text-center mb-1.5 sm:mb-2">
                 Steer the track
@@ -400,19 +438,58 @@ export default function App() {
           {phase !== 'building' && phase !== 'riding' && <div />}
 
           {/* Bottom Right: Finish prompt & button during construction */}
-          {phase === 'building' && (
+          {phase === 'building' && !walking && (
+            <div className="flex items-end gap-2 sm:gap-3 pointer-events-auto">
+              <button
+                type="button"
+                onClick={handleWalk}
+                aria-label="Walk around the park"
+                className="toy-btn bg-[#FFF9E6] text-[#2B2118] rounded-2xl px-4 py-3.5 sm:px-6 sm:py-4 font-display text-lg sm:text-2xl font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="w-6 h-6 sm:w-7 sm:h-7 shrink-0"
+                >
+                  <circle cx="12" cy="4.5" r="2" />
+                  <path d="M10 9.5h4l1.5 5.5-2 1v5M10 9.5l-1.5 5 2 1.5M14 9.5l1 4" />
+                </svg>
+                <span>Walk</span>
+              </button>
+              <div className="flex flex-col items-end gap-1.5">
+                <div className="toy-panel rounded-xl px-3 py-1 text-xs sm:text-sm font-extrabold text-[#2B2118] whitespace-nowrap">
+                  Finish to ride!
+                </div>
+                <button
+                  type="button"
+                  onClick={handleFinish}
+                  style={{ backgroundColor: settings.accentColor }}
+                  className="toy-btn rounded-2xl px-5 py-3.5 sm:px-7 sm:py-4 text-[#2B2118] font-display text-lg sm:text-2xl font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                >
+                  <FlagIcon className="w-6 h-6 sm:w-7 sm:h-7 shrink-0" />
+                  <span>Finish</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {phase === 'building' && walking && (
             <div className="flex flex-col items-end gap-1.5 pointer-events-auto">
               <div className="toy-panel rounded-xl px-3 py-1 text-xs sm:text-sm font-extrabold text-[#2B2118] whitespace-nowrap">
-                Finish to ride!
+                Drag to look around
               </div>
               <button
                 type="button"
-                onClick={handleFinish}
-                style={{ backgroundColor: settings.accentColor }}
-                className="toy-btn rounded-2xl px-5 py-3.5 sm:px-7 sm:py-4 text-[#2B2118] font-display text-lg sm:text-2xl font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                onClick={handleRideBack}
+                aria-label="Back to building the ride"
+                className="toy-btn bg-[#FFF9E6] text-[#2B2118] rounded-2xl px-5 py-3.5 sm:px-7 sm:py-4 font-display text-lg sm:text-2xl font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap"
               >
-                <FlagIcon className="w-6 h-6 sm:w-7 sm:h-7 shrink-0" />
-                <span>Finish</span>
+                <span>Ride</span>
               </button>
             </div>
           )}

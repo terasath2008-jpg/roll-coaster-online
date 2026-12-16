@@ -47,6 +47,7 @@ import { createWalkingVisitors } from '../three/walkingVisitors';
 import { loadForestPropsAsync, type ForestPropsController } from '../three/forestProps';
 import { TrackRenderer } from '../three/trackRenderer';
 import { RideReplay, replayFollowCamera } from '../three/rideReplay';
+import { createWalkMode, type WalkModeController } from '../three/walkMode';
 
 export interface CoasterCanvasHandle {
   fitView: () => void;
@@ -57,6 +58,8 @@ export interface CoasterCanvasHandle {
   triggerTap: (dir: keyof SteeringInput) => void;
   setHoldInput: (dir: keyof SteeringInput, active: boolean) => void;
   skipReplay: () => void;
+  setWalkMode: (on: boolean) => void;
+  setWalkStick: (x: number, y: number) => void;
 }
 
 interface CoasterCanvasProps {
@@ -126,6 +129,9 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
     const mountRef = useRef<HTMLDivElement | null>(null);
 
     const phaseRef = useRef<GamePhase>(props.phase);
+    // Free walk mode (building phase only): the walker's controller and on/off flag.
+    const walkRef = useRef<WalkModeController | null>(null);
+    const walkingRef = useRef(false);
     const cameraModeRef = useRef<CameraMode>(props.cameraMode);
     const settingsRef = useRef<CreatorSettings>(props.settings);
     const reducedMotionRef = useRef<boolean>(props.reducedMotion);
@@ -211,8 +217,23 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
       fitView: () => {
         fitViewRef.current();
       },
+      setWalkMode: (on) => {
+        if (on && phaseRef.current !== 'building') return;
+        walkingRef.current = on;
+        walkRef.current?.setActive(on);
+        inputRef.current = { left: false, right: false, up: false, down: false };
+        document.body.dataset.walk = on ? 'on' : 'off';
+      },
+
+      setWalkStick: (x, y) => {
+        walkRef.current?.setStick(x, y);
+      },
+
       finishBuilding: () => {
         if (phaseRef.current !== 'building') return;
+        walkingRef.current = false;
+        walkRef.current?.setActive(false);
+        document.body.dataset.walk = 'off';
         inputRef.current = { left: false, right: false, up: false, down: false };
 
         const finalized = finalizeTrackForRide(builderRef.current);
@@ -558,6 +579,10 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
       const walkingVisitors = createWalkingVisitors();
       scene.add(walkingVisitors.group);
 
+      // Free walk mode controller (on foot, separate from the ride).
+      const walk = createWalkMode();
+      walkRef.current = walk;
+
       // Orbit drag & pinch-to-zoom pointer handlers on canvas
       let isDragging = false;
       let lastPointerX = 0;
@@ -591,6 +616,15 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
             zoomOffsetRef.current = THREE.MathUtils.clamp(zoomOffsetRef.current + delta, -6, 14);
           }
           prevPinchDist = dist;
+          return;
+        }
+
+        if (isDragging && walkingRef.current && phaseRef.current === 'building') {
+          const wx = e.clientX - lastPointerX;
+          const wy = e.clientY - lastPointerY;
+          lastPointerX = e.clientX;
+          lastPointerY = e.clientY;
+          walkRef.current?.look(wx, wy);
           return;
         }
 
@@ -638,7 +672,27 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         ArrowDown: 'down',
       };
 
+      // Walk keys (WASD or arrows) while walking on foot.
+      const walkKeyMap: Record<string, 'forward' | 'back' | 'left' | 'right'> = {
+        w: 'forward',
+        arrowup: 'forward',
+        s: 'back',
+        arrowdown: 'back',
+        a: 'left',
+        arrowleft: 'left',
+        d: 'right',
+        arrowright: 'right',
+      };
+
       const onKeyDown = (e: KeyboardEvent) => {
+        const walkKey = walkKeyMap[e.key.toLowerCase()];
+        if (walkingRef.current && walkKey) {
+          const wtag = (e.target as HTMLElement | null)?.tagName;
+          if (wtag === 'INPUT' || wtag === 'TEXTAREA' || wtag === 'SELECT') return;
+          e.preventDefault();
+          walkRef.current?.setKey(walkKey, true);
+          return;
+        }
         const dir = keyMap[e.key];
         if (!dir) return;
         if (phaseRef.current !== 'building') return;
@@ -657,6 +711,8 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
       };
 
       const onKeyUp = (e: KeyboardEvent) => {
+        const walkKey = walkKeyMap[e.key.toLowerCase()];
+        if (walkKey) walkRef.current?.setKey(walkKey, false);
         const dir = keyMap[e.key];
         if (!dir) return;
         inputRef.current[dir] = false;
@@ -664,6 +720,11 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
 
       const clearHeldInputs = () => {
         inputRef.current = { left: false, right: false, up: false, down: false };
+        walkRef.current?.setStick(0, 0);
+        walkRef.current?.setKey('forward', false);
+        walkRef.current?.setKey('back', false);
+        walkRef.current?.setKey('left', false);
+        walkRef.current?.setKey('right', false);
       };
 
       window.addEventListener('keydown', onKeyDown);
@@ -760,7 +821,12 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
           callbacksRef.current.onReplayChange(false);
         }
 
-        if (curPhase === 'building') {
+        if (walkingRef.current && curPhase === 'building' && walkRef.current) {
+          // Walking on foot: the track stays as it is and the camera follows the visitor.
+          walkRef.current.update(dt, camera, builderRef.current.nodes, animalsCtrlRef.current?.grazerSpots() ?? []);
+          const wp = walkRef.current.pose();
+          document.body.dataset.walkPose = `${wp.x.toFixed(2)},${wp.y.toFixed(2)},${wp.z.toFixed(2)},${wp.ground.toFixed(2)},${wp.yaw.toFixed(3)}`;
+        } else if (curPhase === 'building') {
           const b = builderRef.current;
           let rem = dt;
           let added = 0;
