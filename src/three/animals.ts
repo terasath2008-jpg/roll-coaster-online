@@ -3,22 +3,25 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { groundHeightAt, isPointOverIsland } from '../game/terrain';
 import cowModelUrl from '../assets/models/animals-cow-2026-12-16.glb?url';
+import goatModelUrl from '../assets/models/animals-goat-2026-12-16.glb?url';
 
-// Cow head pivot at the neck, in the model's own units (the GLB is already at the game scale).
+// Head pivots at the neck, in the models' own units (the GLBs are already at the game scale).
 const COW_HEAD_PIVOT = { x: 0, y: 1.15, z: 0.7 };
+const GOAT_HEAD_PIVOT = { x: 0, y: 0.85, z: 0.4 };
 
-interface CowParts {
+interface GrazerParts {
   body: THREE.BufferGeometry;
   bodyMat: THREE.Material;
   head: THREE.BufferGeometry;
   headMats: THREE.Material[];
 }
 
-// Loads the CC0 cow model. Resolves to null if anything is missing, so the cows just stay hidden.
-function loadCowParts(): Promise<CowParts | null> {
+// Loads a CC0 grazer model (body and head nodes). Resolves to null if anything is missing, so the
+// animals just stay hidden.
+function loadGrazerParts(url: string, pivot: { x: number; y: number; z: number }): Promise<GrazerParts | null> {
   return new Promise((resolve) => {
     new GLTFLoader().load(
-      cowModelUrl,
+      url,
       (gltf) => {
         try {
           gltf.scene.updateMatrixWorld(true);
@@ -35,7 +38,7 @@ function loadCowParts(): Promise<CowParts | null> {
             true
           );
           if (!headGeo) return resolve(null);
-          headGeo.translate(-COW_HEAD_PIVOT.x, -COW_HEAD_PIVOT.y, -COW_HEAD_PIVOT.z);
+          headGeo.translate(-pivot.x, -pivot.y, -pivot.z);
           resolve({
             body: bodyGeo,
             bodyMat: bodyMesh.material as THREE.Material,
@@ -52,8 +55,9 @@ function loadCowParts(): Promise<CowParts | null> {
   });
 }
 
-// Cartoon animals built in code (no downloads): songbirds, pigeons and storks in the sky and on a
-// few pine tops, black-and-white and brown cows, and white and brown goats on the meadow.
+// Animals: songbirds, pigeons and storks built in code, in the sky and on a few pine tops. Cows and
+// goats are free CC0 models (see docs/animal-models-sources.txt), black-and-white and brown cows and
+// white and brown goats on the meadow.
 // Flat-shaded, bright and chunky, like the pandal and the stalls. Each part is one InstancedMesh,
 // so the whole herd is a few draw calls. Every pose is a pure function of time, and an animal's
 // matrices are only rewritten while it is inside the camera view.
@@ -154,12 +158,6 @@ const PINES: Array<[number, number]> = [
   [-34, -30],
 ];
 
-const GOAT_STYLE = {
-  white: { base: '#F7F4EC', patch: '#8B5A2B', leg: '#8B5A2B', muzzle: '#F7F4EC' },
-  brown: { base: '#9A6A3E', patch: '#F3E2BE', leg: '#4A3020', muzzle: '#F3E2BE' },
-};
-const HORN = '#F3E3B5';
-const PINK = '#F7A8B8';
 const INK = '#151515';
 
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
@@ -313,40 +311,6 @@ function birdWing(kind: BirdKind, side: 1 | -1): THREE.BufferGeometry {
   return box(colour, (side * s.len) / 2, 0, 0, s.len, 0.05, s.wide);
 }
 
-// Goat: body and legs (static), head (pivot at the neck).
-function goatBody(v: 'white' | 'brown'): THREE.BufferGeometry {
-  const s = GOAT_STYLE[v];
-  const parts = [
-    ell(s.base, 0, 0.9, -0.02, 0.3, 0.27, 0.56), // barrel
-    ell(s.base, 0, 0.98, 0.3, 0.2, 0.2, 0.22), // chest
-    cyl(s.base, 0, 1.05, 0.36, 0.13, 0.46, 0.6, 0, 0), // neck, leaning forward
-    cyl(s.base, 0, 1.0, -0.6, 0.05, 0.22, -0.5, 0, 0), // short upturned tail
-    cyl(s.leg, 0.17, 0.36, 0.4, 0.055, 0.72),
-    cyl(s.leg, -0.17, 0.36, 0.4, 0.055, 0.72),
-    cyl(s.leg, 0.17, 0.36, -0.4, 0.055, 0.72),
-    cyl(s.leg, -0.17, 0.36, -0.4, 0.055, 0.72),
-  ];
-  if (v === 'brown') parts.push(ell(s.patch, 0, 0.84, 0.02, 0.28, 0.13, 0.48));
-  return join(parts);
-}
-
-function goatHead(v: 'white' | 'brown'): THREE.BufferGeometry {
-  const s = GOAT_STYLE[v];
-  const parts = [
-    ell(s.base, 0, 0.12, 0.18, 0.17, 0.19, 0.24), // skull
-    ell(s.muzzle, 0, -0.02, 0.42, 0.13, 0.11, 0.2), // muzzle
-    box('#2B1B12', 0, -0.01, 0.6, 0.1, 0.08, 0.04), // nose
-    box(s.patch, 0, -0.27, 0.4, 0.05, 0.2, 0.05), // beard
-    cone(HORN, 0.1, 0.3, 0.02, 0.035, 0.28, -0.6, 0, -0.3),
-    cone(HORN, -0.1, 0.3, 0.02, 0.035, 0.28, -0.6, 0, 0.3),
-    box(s.base, 0.22, 0.1, 0.0, 0.2, 0.06, 0.08, 0, 0, -0.5), // ears
-    box(s.base, -0.22, 0.1, 0.0, 0.2, 0.06, 0.08, 0, 0, 0.5),
-    box(INK, 0.165, 0.14, 0.28, 0.03, 0.04, 0.04), // eyes on the skull side
-    box(INK, -0.165, 0.14, 0.28, 0.03, 0.04, 0.04),
-  ];
-  return join(parts);
-}
-
 interface Bird {
   kind: BirdKind;
   fly: boolean;
@@ -477,7 +441,10 @@ export function createAnimals(): AnimalsController {
   const placed: Array<{ x: number; z: number }> = [];
   const grazers: Grazer[] = [];
   const grazerMeshes = new Map<string, { body: THREE.InstancedMesh; head: THREE.InstancedMesh; items: Grazer[] }>();
-  const cowMeshes: Array<{ body: THREE.InstancedMesh; head: THREE.InstancedMesh }> = [];
+  const modelMeshes: Record<'cow' | 'goat', Array<{ body: THREE.InstancedMesh; head: THREE.InstancedMesh; variant: number }>> = {
+    cow: [],
+    goat: [],
+  };
   const addGrazers = (kind: 'cow' | 'goat', counts: number[], minGap: number) => {
     counts.forEach((n, variant) => {
       const items: Grazer[] = [];
@@ -514,42 +481,50 @@ export function createAnimals(): AnimalsController {
       const count = items.length;
       const key = `${kind}-${variant}`;
       const variantName = kind === 'cow' ? (variant === 0 ? 'bw' : 'brown') : variant === 0 ? 'white' : 'brown';
-      const body = makeMesh(
-        kind === 'cow' ? new THREE.BufferGeometry() : goatBody(variantName as 'white' | 'brown'),
-        count,
-        `${kind}-${variantName}-body`,
-        true
-      );
-      const head = makeMesh(
-        kind === 'cow' ? new THREE.BufferGeometry() : goatHead(variantName as 'white' | 'brown'),
-        count,
-        `${kind}-${variantName}-head`,
-        true
-      );
-      if (kind === 'cow') {
-        // Hidden until the cow model has loaded (see loadCowParts below).
-        body.visible = false;
-        head.visible = false;
-        cowMeshes.push({ body, head });
-      }
+      const body = makeMesh(new THREE.BufferGeometry(), count, `${kind}-${variantName}-body`, true);
+      const head = makeMesh(new THREE.BufferGeometry(), count, `${kind}-${variantName}-head`, true);
+      // Hidden until the real model has loaded (see the loaders below).
+      body.visible = false;
+      head.visible = false;
+      modelMeshes[kind].push({ body, head, variant });
       grazerMeshes.set(key, { body, head, items });
     });
   };
   addGrazers('cow', COW_COUNT, 3.2);
   addGrazers('goat', GOAT_COUNT, 2.6);
 
-  // Swap the placeholder cows for the real model as soon as it arrives.
+  // Swap the placeholder herds for the real models as soon as they arrive. Goats share one model
+  // and get their coat colour from the material (white or brown), as cows do by variant.
   const loadedMaterials: THREE.Material[] = [];
-  void loadCowParts().then((parts) => {
+  const GOAT_COATS = ['#F4F0E6', '#8A5A34'];
+  void loadGrazerParts(cowModelUrl, COW_HEAD_PIVOT).then((parts) => {
     if (!parts) return;
     geometries.push(parts.body, parts.head);
     loadedMaterials.push(parts.bodyMat, ...parts.headMats);
-    for (const { body, head } of cowMeshes) {
+    for (const { body, head } of modelMeshes.cow) {
       body.geometry = parts.body;
       body.material = parts.bodyMat;
       body.visible = true;
       head.geometry = parts.head;
       head.material = parts.headMats;
+      head.visible = true;
+    }
+  });
+  void loadGrazerParts(goatModelUrl, GOAT_HEAD_PIVOT).then((parts) => {
+    if (!parts) return;
+    geometries.push(parts.body, parts.head);
+    for (const { body, head, variant } of modelMeshes.goat) {
+      // Each coat colour gets its own copy of the material, so the two herds keep their colours.
+      const bodyMat = (parts.bodyMat as THREE.MeshStandardMaterial).clone();
+      bodyMat.color.set(GOAT_COATS[variant]);
+      const headMat = (parts.headMats[0] as THREE.MeshStandardMaterial).clone();
+      headMat.color.set(GOAT_COATS[variant]);
+      loadedMaterials.push(bodyMat, headMat);
+      body.geometry = parts.body;
+      body.material = bodyMat;
+      body.visible = true;
+      head.geometry = parts.head;
+      head.material = headMat;
       head.visible = true;
     }
   });
@@ -678,8 +653,8 @@ export function createAnimals(): AnimalsController {
         const turn = 0.18 * Math.sin(0.45 * t + g.phase * 1.7);
         euler.set(pitch, turn, 0, 'YXZ');
         qPart.setFromEuler(euler);
-        if (isCow) vShoulder.set(COW_HEAD_PIVOT.x, COW_HEAD_PIVOT.y, COW_HEAD_PIVOT.z);
-        else vShoulder.set(0, 1.15, 0.45);
+        const pivot = isCow ? COW_HEAD_PIVOT : GOAT_HEAD_PIVOT;
+        vShoulder.set(pivot.x, pivot.y, pivot.z);
         mLocal.compose(vShoulder, qPart, ONE);
         mOut.multiplyMatrices(mBody, mLocal);
         head.setMatrixAt(g.slot, mOut);

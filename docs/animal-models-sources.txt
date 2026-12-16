@@ -8,11 +8,21 @@ Cow model
 - Changes made: converted from OBJ to GLB, scaled to the game size, turned to face the +Z direction used by the game,
   and the head split out as its own part so it can graze (head pivot at the neck).
 
-Goats
-- No suitable CC0 goat model was found, so goats are built in code (src/three/animals.ts).
+Goat model
+- File: src/assets/models/animals-goat-2026-12-16.glb (about 0.48 MB)
+- Original: "goatLowRez" from the same "Realtime Rancher's 3D Model Pack" by lyndon (goat mesh, OBJ format).
+- Source page: https://opengameart.org/content/realtime-ranchers-3d-model-pack
+- Licence: CC0 1.0 (public domain dedication). No attribution required; credited here anyway.
+- Changes made: converted from OBJ to GLB, scaled to the game size, turned to face the +Z direction used by the game,
+  and the head split out as its own part so it can graze (head pivot at the neck). The two goat herds (white and
+  brown) use the same model with a different coat colour set in the game code.
 
 Birds (songbird, pigeon, stork)
-- No suitable CC0 bird model was found that could be converted, so birds are built in code (src/three/animals.ts).
+- No realistic bird model with a free, no-login, permissive licence was found that could be used here, so birds
+  are still built in code (src/three/animals.ts) in a cartoon style.
+- Checked and not used: a CC0 duck model (itch.io "Silly Duck") is only supplied as Blender files, which could not be
+  converted in this build environment. The three.js example birds (Stork, Parrot, Flamingo; MIT licence) were
+  checked and found too crude for the game.
 
 Other animal assets
 - None. No login-gated downloads were used.
