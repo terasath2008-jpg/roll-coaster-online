@@ -32,6 +32,7 @@ import {
   type PineTreesController,
 } from '../three/decorativeAssets';
 import { createBasicFairground } from '../three/fairgroundWorld';
+import { createCircusPandal, type CircusPandalController } from '../three/circusPandal';
 import { loadForestPropsAsync, type ForestPropsController } from '../three/forestProps';
 import { TrackRenderer } from '../three/trackRenderer';
 
@@ -148,6 +149,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
     const ferrisCtrlRef = useRef<FerrisWheelController | null>(null);
     const forestCtrlRef = useRef<ForestPropsController | null>(null);
     const carCtrlRef = useRef<CoasterCarController | null>(null);
+    const circusCtrlRef = useRef<CircusPandalController | null>(null);
     const sceneRef = useRef<THREE.Scene | null>(null);
     const startFrameBoxRef = useRef<THREE.Box3 | null>(null);
     const startBlendRef = useRef<number>(1);
@@ -436,6 +438,11 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         .catch(() => {
           if (mounted) callbacksRef.current.onDecorativeFailure('car');
         });
+
+      // Cartoon circus big top, built in code (no download), on open ground by the wheel.
+      const circus = createCircusPandal();
+      circusCtrlRef.current = circus;
+      scene.add(circus.group);
 
       // Orbit drag & pinch-to-zoom pointer handlers on canvas
       let isDragging = false;
@@ -878,6 +885,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         forestCtrlRef.current?.dispose();
         ferrisCtrlRef.current?.dispose();
         carCtrlRef.current?.dispose();
+        circusCtrlRef.current?.dispose();
         renderer.dispose();
         if (domEl.parentNode === container) {
           container.removeChild(domEl);
