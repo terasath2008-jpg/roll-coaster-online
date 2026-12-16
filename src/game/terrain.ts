@@ -3,18 +3,26 @@
  * the 3D procedural island builder and pure track clearance logic.
  */
 
-export const ISLAND_BASE_RADIUS = 62;
+export const ISLAND_BASE_RADIUS = 74;
+
+// The island used to end at this base radius. Ground heights inside it are unchanged,
+// so the old meadow, the station and the coaster's default run keep their exact shape.
+const PREVIOUS_BASE_RADIUS = 62;
+
+/** Uneven organic coastline offset as a function of polar angle (radians). */
+function coastWobble(angle: number): number {
+  return (
+    Math.sin(angle * 3 + 0.4) * 5.2 +
+    Math.cos(angle * 5 - 1.1) * 3.1 +
+    Math.sin(angle * 7 + 2.0) * 1.6
+  );
+}
 
 /**
  * Uneven organic coastline radius as a function of polar angle (radians).
  */
 export function islandRadiusAtAngle(angle: number): number {
-  return (
-    ISLAND_BASE_RADIUS +
-    Math.sin(angle * 3 + 0.4) * 5.2 +
-    Math.cos(angle * 5 - 1.1) * 3.1 +
-    Math.sin(angle * 7 + 2.0) * 1.6
-  );
+  return ISLAND_BASE_RADIUS + coastWobble(angle);
 }
 
 /**
@@ -55,7 +63,16 @@ export function groundHeightAt(x: number, z: number): number {
 
   const flattenFactor = stationFlatten * ferrisFlatten;
 
-  // Rim bevel near outer edge
+  // Inside the previous coast: the original rim bevel, so the old meadow is unchanged.
+  const oldMaxR = PREVIOUS_BASE_RADIUS + coastWobble(angle);
+  if (r <= oldMaxR) {
+    const edgeT = Math.max(0, Math.min(1, (oldMaxR - r) / 6));
+    return 0.4 + hills * flattenFactor * edgeT;
+  }
+
+  // Outer meadow added in the extension: starts level with the old rim, rolls in,
+  // and bevels down to the new coast.
+  const rampT = Math.min(1, (r - oldMaxR) / 6);
   const edgeT = Math.max(0, Math.min(1, (maxR - r) / 6));
-  return 0.4 + hills * flattenFactor * edgeT;
+  return 0.4 + hills * flattenFactor * rampT * edgeT;
 }

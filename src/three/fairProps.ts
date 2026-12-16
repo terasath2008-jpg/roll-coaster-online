@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { groundHeightAt } from '../game/terrain';
+import { createFairExtras, EXTRA_DISCS, EXTRA_SEGMENTS } from './fairExtras';
 
 /**
  * Small cartoon fair props built in code: a carousel, a kulfi cart, a pond with a duck and
  * reeds, a kite, a balloon and flag stall, and a picnic mat. Static parts are merged into one
  * mesh per prop, materials are shared, and moving parts only update while their prop is in view.
+ * The wider fair (fairExtras.ts) is built here too, so one controller drives every fair prop.
  */
 
 export interface FairPropsController {
@@ -21,15 +23,25 @@ interface Anim {
   tick: (t: number) => void;
 }
 
-// Anchor points on the island (x, z). Chosen clear of the coaster track, the Ferris wheel
-// footprint, the walking path, the station and the circus pandal.
+// Anchor points on the island (x, z). Chosen clear of the coaster track (the default lane runs
+// along x = 0), the Ferris wheel footprint, the walking path, the station and the circus pandal.
 const CAROUSEL_XZ: [number, number] = [-12, 27];
-const KULFI_XZ: [number, number] = [12, 26];
+const KULFI_XZ: [number, number] = [28, 8];
 const POND_XZ: [number, number] = [-30, -8];
 const KITE_XZ: [number, number] = [-20, 4];
 const KITE_HEIGHT = 19;
 const BALLOON_XZ: [number, number] = [-22, 20];
-const PICNIC_XZ: [number, number] = [2, -45];
+const PICNIC_XZ: [number, number] = [-46, -24];
+
+/** Round keep-outs [x, z, radius] for the fair props here, used by forestProps to keep trees clear. */
+export const FAIR_DISCS: Array<[number, number, number]> = [
+  [KULFI_XZ[0], KULFI_XZ[1], 3],
+  [PICNIC_XZ[0], PICNIC_XZ[1], 3],
+  ...EXTRA_DISCS,
+];
+
+/** Keep-out lines [x1, z1, x2, z2, radius] for the fair props here. */
+export const FAIR_SEGMENTS: Array<[number, number, number, number, number]> = [...EXTRA_SEGMENTS];
 
 const TAU = Math.PI * 2;
 
@@ -433,6 +445,9 @@ export function createFairProps(): FairPropsController {
   buildBalloonStall();
   buildPicnic();
 
+  const extras = createFairExtras();
+  group.add(extras.group);
+
   const projView = new THREE.Matrix4();
   const frustum = new THREE.Frustum();
 
@@ -446,8 +461,10 @@ export function createFairProps(): FairPropsController {
       for (const a of anims) {
         if (frustum.intersectsSphere(a.sphere)) a.tick(elapsed);
       }
+      extras.update(elapsed, camera);
     },
     dispose() {
+      extras.dispose();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
       geometries.length = 0;

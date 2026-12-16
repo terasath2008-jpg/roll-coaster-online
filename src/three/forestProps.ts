@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { groundHeightAt, isPointOverIsland, islandRadiusAtAngle } from '../game/terrain';
+import { FAIR_DISCS, FAIR_SEGMENTS } from './fairProps';
 import tree01Url from '../forest/models/tree-01_col.glb?url';
 import tree03Url from '../forest/models/tree-03_col.glb?url';
 import tree05Url from '../forest/models/tree-05_col.glb?url';
@@ -174,6 +175,14 @@ function isClearOfFeatures(x: number, z: number, clear: number): boolean {
   }
   for (const [px, pz] of PINE_XZ) {
     if (Math.hypot(x - px, z - pz) < PINE_CLEAR + clear) return false;
+  }
+  // Fair props: the moved picnic and kulfi cart, and the wider fair (mini wheel, bumper cars,
+  // popcorn cart, prize booth, lamp row, benches, fountain, cotton-candy stand).
+  for (const [fx, fz, fr] of FAIR_DISCS) {
+    if (Math.hypot(x - fx, z - fz) < fr + clear) return false;
+  }
+  for (const [x1, z1, x2, z2, fr] of FAIR_SEGMENTS) {
+    if (distToSegment(x, z, x1, z1, x2, z2) < fr + clear) return false;
   }
   return true;
 }
