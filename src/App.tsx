@@ -11,6 +11,7 @@ import {
 import { SettingsModal } from './components/SettingsModal';
 import { SpeedStreaks } from './components/SpeedStreaks';
 import { INITIAL_STRAIGHT_PIECES } from './game/trackMath';
+import { enterLandscapeFullscreen, exitFullscreenAndUnlock, isUprightTouchScreen } from './game/landscape';
 import {
   DEFAULT_SETTINGS,
   type CameraMode,
@@ -34,6 +35,7 @@ export default function App() {
   const [speedStreak, setSpeedStreak] = useState<number>(0);
   const [settings, setSettings] = useState<CreatorSettings>(DEFAULT_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [turnHint, setTurnHint] = useState<boolean>(false);
   const [failedAssets, setFailedAssets] = useState<DecorativeAssetKey[]>([]);
   const [pressedDir, setPressedDir] = useState<Record<keyof SteeringInput, boolean>>({
     left: false,
@@ -117,18 +119,39 @@ export default function App() {
     canvasRef.current?.zoomBy(delta);
   };
 
-  // Fit: full screen for the page (quietly skipped if the browser refuses), then re-fit the view to the window.
+  // Fit: full screen with a landscape lock where the browser allows it (Android),
+  // then re-fit the view to the window. On an upright phone that cannot lock, ask the player to turn it.
   const handleFit = () => {
     soundEngine.unlock();
     soundEngine.playClick(1.0);
     if (document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {});
+      exitFullscreenAndUnlock();
+      setTurnHint(false);
     } else {
-      document.documentElement.requestFullscreen?.().catch(() => {});
+      void enterLandscapeFullscreen().then(() => {
+        window.setTimeout(() => {
+          if (isUprightTouchScreen()) setTurnHint(true);
+        }, 800);
+      });
     }
     canvasRef.current?.fitView();
     window.setTimeout(() => canvasRef.current?.fitView(), 250);
+    window.setTimeout(() => canvasRef.current?.fitView(), 900);
   };
+
+  // The turn-your-phone note goes away once the screen is sideways, or after a few seconds.
+  useEffect(() => {
+    if (!turnHint) return;
+    const onResize = () => {
+      if (window.innerWidth > window.innerHeight) setTurnHint(false);
+    };
+    window.addEventListener('resize', onResize);
+    const timer = window.setTimeout(() => setTurnHint(false), 8000);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.clearTimeout(timer);
+    };
+  }, [turnHint]);
 
   const handleFinish = () => {
     soundEngine.unlock();
@@ -391,6 +414,15 @@ export default function App() {
           )}
         </div>
       </div>
+
+      {/* Turn-the-phone note (upright touch screens that cannot be locked sideways) */}
+      {turnHint && (
+        <div role="status" className="fixed inset-x-0 top-1/2 -translate-y-1/2 z-40 flex justify-center pointer-events-none px-6">
+          <div className="toy-panel rounded-2xl px-5 py-3 text-center text-sm font-extrabold text-[#2B2118] bg-[#FFF9E6]">
+            Phone ko ghumaiye, game landscape mein achha dikhega
+          </div>
+        </div>
+      )}
 
       {/* Ride Completion Centered Results Panel */}
       {phase === 'complete' && (
