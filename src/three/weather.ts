@@ -13,6 +13,8 @@ export interface Weather {
   group: THREE.Group;
   /** 0 = clear, 1 = full rain. The atmosphere dims the sun and sky by this amount. */
   readonly rainLevel: number;
+  /** True for a rain day (rolled at page start). Visitors' clothes read this. */
+  readonly rainDay: boolean;
   update: (dt: number, elapsed: number) => void;
   dispose: () => void;
 }
@@ -167,6 +169,9 @@ export function createWeather(onRainLevel: (level: number) => void): Weather {
     group,
     get rainLevel() {
       return level;
+    },
+    get rainDay() {
+      return rainDay;
     },
     update: (dt, elapsed) => {
       level = rainDay ? rainAt(elapsed, rainStart) : 0;

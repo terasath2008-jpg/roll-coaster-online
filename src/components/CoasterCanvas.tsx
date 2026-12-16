@@ -42,6 +42,8 @@ import { createBasicFairground } from '../three/fairgroundWorld';
 import { createCircusPandal, type CircusPandalController } from '../three/circusPandal';
 import { createAnimals, type AnimalsController } from '../three/animals';
 import { createFairProps, type FairPropsController } from '../three/fairProps';
+import { createGhostTunnel } from '../three/ghostTunnel';
+import { createWalkingVisitors } from '../three/walkingVisitors';
 import { loadForestPropsAsync, type ForestPropsController } from '../three/forestProps';
 import { TrackRenderer } from '../three/trackRenderer';
 import { RideReplay, replayFollowCamera } from '../three/rideReplay';
@@ -550,6 +552,12 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
       fairPropsCtrlRef.current = fairProps;
       scene.add(fairProps.group);
 
+      // Ghost tunnel over the opening straight (friendly ghosts), and three cartoon visitors on the east path.
+      const ghostTunnel = createGhostTunnel();
+      scene.add(ghostTunnel.group);
+      const walkingVisitors = createWalkingVisitors();
+      scene.add(walkingVisitors.group);
+
       // Orbit drag & pinch-to-zoom pointer handlers on canvas
       let isDragging = false;
       let lastPointerX = 0;
@@ -730,6 +738,8 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         atmosphereRef.current?.update(dt, elapsed);
         windRef.current?.update(dt, elapsed);
         weatherRef.current?.update(dt, elapsed);
+        ghostTunnel.update(dt, elapsed);
+        walkingVisitors.update(dt, elapsed, weatherRef.current?.rainDay ?? false);
         trackRenderer.updateConfetti(dt);
 
         const curPhase = phaseRef.current;
@@ -1063,6 +1073,8 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         circusCtrlRef.current?.dispose();
         animalsCtrlRef.current?.dispose();
         fairPropsCtrlRef.current?.dispose();
+        ghostTunnel.dispose();
+        walkingVisitors.dispose();
         renderer.dispose();
         if (domEl.parentNode === container) {
           container.removeChild(domEl);
