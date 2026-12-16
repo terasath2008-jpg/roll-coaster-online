@@ -43,6 +43,7 @@ import { createAnimals, type AnimalsController } from '../three/animals';
 import { createFairProps, type FairPropsController } from '../three/fairProps';
 import { loadForestPropsAsync, type ForestPropsController } from '../three/forestProps';
 import { TrackRenderer } from '../three/trackRenderer';
+import { RideReplay, replayFollowCamera } from '../three/rideReplay';
 
 export interface CoasterCanvasHandle {
   fitView: () => void;
@@ -52,6 +53,7 @@ export interface CoasterCanvasHandle {
   zoomBy: (delta: number) => void;
   triggerTap: (dir: keyof SteeringInput) => void;
   setHoldInput: (dir: keyof SteeringInput, active: boolean) => void;
+  skipReplay: () => void;
 }
 
 interface CoasterCanvasProps {
@@ -67,6 +69,7 @@ interface CoasterCanvasProps {
   onSpeedStreakChange: (intensity: number) => void;
   onDecorativeFailure: (asset: DecorativeAssetKey) => void;
   onBasicReady: () => void;
+  onReplayChange: (active: boolean) => void;
 }
 
 // Reusable scratch math objects (zero GC in animation loop)
@@ -138,6 +141,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
     const totalTrackDistRef = useRef<number>(0);
     const riddenPiecesRef = useRef<number>(0);
     const rideRef = useRef<RideState | null>(null);
+    const rideReplayRef = useRef<RideReplay>(new RideReplay());
 
     const inputRef = useRef<SteeringInput>({
       left: false,
@@ -170,6 +174,14 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
     const startFrameBoxRef = useRef<THREE.Box3 | null>(null);
     const startBlendRef = useRef<number>(1);
     const fitViewRef = useRef<() => void>(() => {});
+
+    // Track, glow and car are hidden after a ride; the replay shows them again while it plays.
+    const setReplayScenery = (on: boolean) => {
+      trackRendererRef.current?.setTrackVisible(on);
+      nightDressingRef.current?.setTrackLightsVisible(on);
+      atmosphereRef.current?.setTrackGlowVisible(on);
+      if (carCtrlRef.current) carCtrlRef.current.group.visible = on;
+    };
 
     // Sync appearance changes immediately when creator settings update
     useEffect(() => {
@@ -303,6 +315,13 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
 
       setHoldInput: (dir: keyof SteeringInput, active: boolean) => {
         inputRef.current[dir] = active;
+      },
+
+      skipReplay: () => {
+        if (rideReplayRef.current.skip()) {
+          setReplayScenery(false);
+          callbacksRef.current.onReplayChange(false);
+        }
       },
     }));
 
@@ -664,6 +683,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
       let finishArchBannerTimer = 0;
       let wahooCooldown = 0;
       let wasBigBank = false;
+      let replayPrevPhase: GamePhase = 'opening';
       let lastReportedPieces = builderRef.current.piecesCount;
       let lastStreakIntensity = 0;
       const smoothLook = new THREE.Vector3(0, builderRef.current.y + 0.5, builderRef.current.z - 12);
@@ -707,6 +727,20 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         const curPhase = phaseRef.current;
         const curCamMode = cameraModeRef.current;
         const curSettings = settingsRef.current;
+
+        // Auto replay bookkeeping (the ride itself and its camera are unchanged).
+        if (curPhase === 'riding' && replayPrevPhase !== 'riding') rideReplayRef.current.beginRide();
+        replayPrevPhase = curPhase;
+        const replayEvent = rideReplayRef.current.step(dt, curPhase);
+        if (replayEvent === 'start') {
+          setReplayScenery(true);
+          callbacksRef.current.onReplayChange(true);
+        } else if (replayEvent === 'end') {
+          setReplayScenery(false);
+          callbacksRef.current.onReplayChange(false);
+        } else if (replayEvent === 'cancel') {
+          callbacksRef.current.onReplayChange(false);
+        }
 
         if (curPhase === 'building') {
           const b = builderRef.current;
@@ -931,6 +965,22 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
             callbacksRef.current.soundEngine.vibrate([25, 40, 50]);
             callbacksRef.current.onRideComplete(riddenPiecesRef.current);
           }
+        } else if (curPhase === 'complete' && rideReplayRef.current.stage === 'playing') {
+          // Auto replay of the last ride, from a follow camera (separate from the live ride camera).
+          const rr = rideReplayRef.current;
+          if (carCtrlRef.current) {
+            carCtrlRef.current.group.position.copy(rr.pos);
+            carCtrlRef.current.group.quaternion.copy(rr.quat);
+          }
+          replayFollowCamera(rr.pos, rr.quat, _camTargetPos, _camTargetLook);
+          const replayLerp = 1 - Math.exp(-6 * dt);
+          camera.position.lerp(_camTargetPos, replayLerp);
+          smoothLook.lerp(_camTargetLook, replayLerp);
+          camera.lookAt(smoothLook);
+          if (Math.abs(camera.fov - 62) > 0.1) {
+            camera.fov = THREE.MathUtils.damp(camera.fov, 62, 7, dt);
+            camera.updateProjectionMatrix();
+          }
         } else if (curPhase === 'complete') {
           // Move smoothly to a wider scenic view of the fairground
           const angle = elapsed * 0.14;
@@ -950,6 +1000,11 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         } else {
           // Opening brief phase
           camera.lookAt(0, builderRef.current.y + 0.5, builderRef.current.z - 12);
+        }
+
+        // Keep the car's pose for the auto replay (read only; the ride above already moved it).
+        if (curPhase === 'riding' && carCtrlRef.current) {
+          rideReplayRef.current.record(elapsed, carCtrlRef.current.group);
         }
 
         const carNearAnimals =

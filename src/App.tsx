@@ -49,6 +49,9 @@ export default function App() {
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
 
+  // True while the automatic replay of the last ride is playing (after "Ride complete").
+  const [replaying, setReplaying] = useState(false);
+
   const canvasRef = useRef<CoasterCanvasHandle | null>(null);
   const soundEngine = useMemo(() => new SoundEngine(DEFAULT_SETTINGS), []);
 
@@ -196,6 +199,7 @@ export default function App() {
         onSpeedStreakChange={setSpeedStreak}
         onDecorativeFailure={handleDecorativeFailure}
         onBasicReady={handleBasicReady}
+        onReplayChange={setReplaying}
       />
 
       {/* Edge Speed Streaks during fast downhill sections */}
@@ -424,8 +428,28 @@ export default function App() {
         </div>
       )}
 
-      {/* Ride Completion Centered Results Panel */}
-      {phase === 'complete' && (
+      {/* Auto replay: a tap anywhere skips it; a small label shows it is playing */}
+      {replaying && (
+        <>
+          <button
+            type="button"
+            aria-label="Skip replay"
+            onPointerDown={() => canvasRef.current?.skipReplay()}
+            className="fixed inset-0 cursor-pointer bg-transparent"
+            style={{ zIndex: 25 }}
+          />
+          <div
+            data-testid="replay-label"
+            className="fixed bottom-4 left-1/2 -translate-x-1/2 pointer-events-none toy-panel rounded-full px-4 py-1.5 text-xs font-extrabold text-[#2B2118] bg-[#FFF9E6]"
+            style={{ zIndex: 30 }}
+          >
+            Replay · tap to skip
+          </div>
+        </>
+      )}
+
+      {/* Ride Completion Centered Results Panel (hidden while the replay plays) */}
+      {phase === 'complete' && !replaying && (
         <div className="fixed inset-0 z-30 flex items-center justify-center p-4 pointer-events-none">
           <div
             role="dialog"
