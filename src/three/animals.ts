@@ -1,0 +1,618 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { groundHeightAt, isPointOverIsland } from '../game/terrain';
+
+// Cartoon animals built in code (no downloads): songbirds, pigeons and storks in the sky and on a
+// few pine tops, black-and-white and brown cows, and white and brown goats on the meadow.
+// Flat-shaded, bright and chunky, like the pandal and the stalls. Each part is one InstancedMesh,
+// so the whole herd is a few draw calls. Every pose is a pure function of time, and an animal's
+// matrices are only rewritten while it is inside the camera view.
+
+export interface AnimalsController {
+  group: THREE.Group;
+  update: (elapsed: number, camera: THREE.Camera) => void;
+  dispose: () => void;
+}
+
+const SEED = 20261216;
+const STATION_X = 0;
+const STATION_Z = 22; // the start of the track: animals stay a short walk from here
+const RING_MIN = 11;
+const RING_MAX = 26;
+
+type BirdKind = 'songbird' | 'pigeon' | 'stork';
+const BIRD_KINDS: BirdKind[] = ['songbird', 'pigeon', 'stork'];
+const FLYING_COUNT: Record<BirdKind, number> = { songbird: 3, pigeon: 3, stork: 4 };
+const BIRD_SCALE: Record<BirdKind, number> = { songbird: 1.4, pigeon: 1.3, stork: 1.1 };
+// Wing flap: speed (rad/s) and amplitude (rad).
+const FLAP: Record<BirdKind, { speed: number; amp: number }> = {
+  songbird: { speed: 9.5, amp: 0.75 },
+  pigeon: { speed: 6.5, amp: 0.55 },
+  stork: { speed: 2.8, amp: 0.32 },
+};
+// Shoulder joint for each kind, in body space (the wing hinges here).
+const SHOULDER: Record<BirdKind, { x: number; y: number; z: number; len: number; wide: number }> = {
+  songbird: { x: 0.12, y: 0.02, z: 0.02, len: 0.42, wide: 0.2 },
+  pigeon: { x: 0.14, y: 0.02, z: 0, len: 0.5, wide: 0.22 },
+  stork: { x: 0.3, y: 0.08, z: 0, len: 0.95, wide: 0.36 },
+};
+
+// Pine tops near the station where a few birds sit. Same positions and scales as the
+// pines in decorativeAssets.ts (the cone tip is about 5.35 x scale above the ground).
+const PERCHED: Array<{ x: number; z: number; scale: number; kind: BirdKind }> = [
+  { x: -19, z: 36, scale: 1.0, kind: 'pigeon' },
+  { x: 4, z: 42, scale: 1.15, kind: 'songbird' },
+  { x: -10, z: 44, scale: 1.0, kind: 'pigeon' },
+  { x: 26, z: 20, scale: 0.92, kind: 'songbird' },
+];
+
+const COW_COUNT = [4, 3]; // [black-and-white, brown]
+const GOAT_COUNT = [4, 3]; // [white, brown]
+
+// Keep-out discs (x, z, radius): the station, the stalls, the ticket booth, the pandal and the wheel.
+const DISCS: Array<[number, number, number]> = [
+  [0, 22, 11],
+  [-16, -8, 4],
+  [16, 4, 4],
+  [-13, 16, 4],
+  [16, 18, 4],
+  [-5, 8.6, 3],
+  [-10, -26, 13],
+  [18, -34, 22],
+  [-8, -2, 3.6],
+  [8, 1, 3.6],
+  [12, -12, 3.8],
+  [17, -23, 4.2],
+  [-8, 12, 3.4],
+  [10, 15, 3.4],
+];
+// Keep-out strips (x1, z1, x2, z2, clearance): the track corridor out of the station and the sandy paths.
+const STRIPS: Array<[number, number, number, number, number]> = [
+  [0, 22, 0, -30, 4.5],
+  [0, 22, 0, 5, 3.5],
+  [0, 5, -16, -8, 3.5],
+  [0, 5, 16, 4, 3.5],
+  [0, 14, -13, 16, 3.5],
+  [0, 14, 16, 18, 3.5],
+];
+// Pine trees (the same spots as decorativeAssets.ts). Animals keep clear of them.
+const PINES: Array<[number, number]> = [
+  [-28, 28],
+  [-35, 16],
+  [-42, 4],
+  [-38, -12],
+  [-29, -26],
+  [-16, -38],
+  [-4, -44],
+  [36, -24],
+  [43, -8],
+  [40, 10],
+  [34, 24],
+  [23, 35],
+  [-19, 36],
+  [-26, 6],
+  [27, -4],
+  [8, -42],
+  [-45, -2],
+  [46, 2],
+  [-22, -20],
+  [26, 20],
+  [4, 42],
+  [-10, 44],
+  [32, -36],
+  [-34, -30],
+];
+
+const COW_STYLE = {
+  bw: { base: '#FFFDF6', patch: '#222222', hoof: '#3A2E2A', tail: '#222222' },
+  brown: { base: '#A8703A', patch: '#F5E6C8', hoof: '#3A2E2A', tail: '#5A3A22' },
+};
+const GOAT_STYLE = {
+  white: { base: '#F7F4EC', patch: '#8B5A2B', leg: '#8B5A2B', muzzle: '#F7F4EC' },
+  brown: { base: '#9A6A3E', patch: '#F3E2BE', leg: '#4A3020', muzzle: '#F3E2BE' },
+};
+const HORN = '#F3E3B5';
+const PINK = '#F7A8B8';
+const INK = '#151515';
+
+const AXIS_Y = new THREE.Vector3(0, 1, 0);
+const AXIS_Z = new THREE.Vector3(0, 0, 1);
+const ONE = new THREE.Vector3(1, 1, 1);
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function distToSegment(px: number, pz: number, x1: number, z1: number, x2: number, z2: number): number {
+  const dx = x2 - x1;
+  const dz = z2 - z1;
+  const len2 = dx * dx + dz * dz;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - x1) * dx + (pz - z1) * dz) / len2)) : 0;
+  return Math.hypot(px - (x1 + t * dx), pz - (z1 + t * dz));
+}
+
+function isOpenGround(x: number, z: number): boolean {
+  for (const [cx, cz, r] of DISCS) {
+    if (Math.hypot(x - cx, z - cz) < r + 1.5) return false;
+  }
+  for (const [x1, z1, x2, z2, clear] of STRIPS) {
+    if (distToSegment(x, z, x1, z1, x2, z2) < clear + 1.2) return false;
+  }
+  for (const [px, pz] of PINES) {
+    if (Math.hypot(x - px, z - pz) < 3.2) return false;
+  }
+  return true;
+}
+
+// A random open spot in the ring around the station, on the island, away from the other animals.
+function groundSpot(rng: () => number, placed: Array<{ x: number; z: number }>, minGap: number): { x: number; z: number } | null {
+  for (let t = 0; t < 300; t++) {
+    const a = rng() * Math.PI * 2;
+    const r = RING_MIN + Math.sqrt(rng()) * (RING_MAX - RING_MIN);
+    const x = STATION_X + Math.cos(a) * r;
+    const z = STATION_Z + Math.sin(a) * r;
+    if (!isPointOverIsland(x, z, 4)) continue;
+    if (!isOpenGround(x, z)) continue;
+    if (placed.some((p) => Math.hypot(x - p.x, z - p.z) < minGap)) continue;
+    return { x, z };
+  }
+  return null;
+}
+
+// Makes a coloured, flat-shaded piece. The shape is moved into place first, then every vertex gets the colour.
+function piece(src: THREE.BufferGeometry, color: string, m: THREE.Matrix4): THREE.BufferGeometry {
+  const g = src.index ? src.toNonIndexed() : src;
+  if (g !== src) src.dispose();
+  g.deleteAttribute('uv');
+  g.applyMatrix4(m);
+  const n = g.attributes.position.count;
+  const c = new THREE.Color(color);
+  const colors = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return g;
+}
+
+function xform(x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1): THREE.Matrix4 {
+  return new THREE.Matrix4().compose(
+    new THREE.Vector3(x, y, z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+    new THREE.Vector3(sx, sy, sz)
+  );
+}
+
+// Shapes, each given as a centre point and optional rotation (radians).
+const box = (color: string, x: number, y: number, z: number, w: number, h: number, d: number, rx = 0, ry = 0, rz = 0) =>
+  piece(new THREE.BoxGeometry(1, 1, 1), color, xform(x, y, z, rx, ry, rz, w, h, d));
+const ell = (color: string, x: number, y: number, z: number, rx: number, ry: number, rz: number) =>
+  piece(new THREE.SphereGeometry(1, 9, 6), color, xform(x, y, z, 0, 0, 0, rx, ry, rz));
+const cone = (color: string, x: number, y: number, z: number, r: number, h: number, rx = 0, ry = 0, rz = 0) =>
+  piece(new THREE.ConeGeometry(r, h, 6), color, xform(x, y, z, rx, ry, rz));
+
+// Joins the pieces into one geometry (they all have the same attributes), then frees the originals.
+function join(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(list, false);
+  if (!merged) throw new Error('Animal geometry could not be merged');
+  list.forEach((g) => g.dispose());
+  return merged;
+}
+
+// Songbird, pigeon and stork: body (facing +Z) plus one wing (the hinge at the origin, extending along +X).
+function birdBody(kind: BirdKind): THREE.BufferGeometry {
+  if (kind === 'songbird') {
+    const Y = '#FFC93C';
+    const O = '#FF8C42';
+    const B = '#2E86AB';
+    return join([
+      ell(Y, 0, 0, 0, 0.22, 0.2, 0.34),
+      ell(O, 0, -0.02, 0.12, 0.16, 0.14, 0.2),
+      ell(Y, 0, 0.1, 0.3, 0.17, 0.17, 0.17),
+      cone('#FF6B35', 0, 0.09, 0.5, 0.05, 0.12, Math.PI / 2),
+      ell(INK, -0.085, 0.13, 0.45, 0.03, 0.03, 0.03),
+      ell(INK, 0.085, 0.13, 0.45, 0.03, 0.03, 0.03),
+      box(B, 0, 0, -0.42, 0.14, 0.03, 0.3),
+    ]);
+  }
+  if (kind === 'pigeon') {
+    const G = '#9AA5B8';
+    return join([
+      ell(G, 0, 0, 0, 0.27, 0.25, 0.42),
+      ell('#C5CEDB', 0, -0.04, 0.18, 0.2, 0.18, 0.2),
+      ell('#3FA796', 0, 0.06, 0.26, 0.16, 0.1, 0.1),
+      ell('#7C8AA0', 0, 0.1, 0.42, 0.15, 0.15, 0.15),
+      cone('#F2C14E', 0, 0.08, 0.58, 0.03, 0.08, Math.PI / 2),
+      ell('#F28C28', -0.08, 0.15, 0.52, 0.03, 0.03, 0.03),
+      ell('#F28C28', 0.08, 0.15, 0.52, 0.03, 0.03, 0.03),
+      box('#5C6B85', 0, -0.02, -0.6, 0.3, 0.04, 0.4),
+    ]);
+  }
+  const W = '#FCFCF8';
+  const BR = '#6B4226';
+  return join([
+    ell(W, 0, 0, 0, 0.34, 0.3, 0.62),
+    cyl(W, 0, 0.5, 0.6, 0.09, 0.75, 0.35),
+    ell(W, 0, 0.92, 0.7, 0.17, 0.17, 0.17),
+    cone('#FF8C42', 0, 0.84, 1.04, 0.05, 0.7, 1.72),
+    ell(INK, -0.08, 0.95, 0.78, 0.03, 0.03, 0.03),
+    ell(INK, 0.08, 0.95, 0.78, 0.03, 0.03, 0.03),
+    box('#2B2B2B', 0, 0.02, -0.8, 0.3, 0.1, 0.5),
+    box('#FF8C42', -0.12, -0.25, -0.35, 0.04, 0.04, 0.5),
+    box('#FF8C42', 0.12, -0.25, -0.35, 0.04, 0.04, 0.5),
+    ell(BR, 0.3, 0.02, 0, 0.1, 0.04, 0.1),
+  ]);
+}
+
+function cyl(color: string, x: number, y: number, z: number, r: number, h: number, rx = 0, ry = 0, rz = 0): THREE.BufferGeometry {
+  return piece(new THREE.CylinderGeometry(r, r, h, 6), color, xform(x, y, z, rx, ry, rz));
+}
+
+function birdWing(kind: BirdKind, side: 1 | -1): THREE.BufferGeometry {
+  const s = SHOULDER[kind];
+  const colour = kind === 'songbird' ? '#2E86AB' : kind === 'pigeon' ? '#6D7C97' : '#6B4226';
+  return box(colour, (side * s.len) / 2, 0, 0, s.len, 0.05, s.wide);
+}
+
+// Cow: body and legs (static), head (pivot at the neck, so it can graze).
+function cowBody(v: 'bw' | 'brown'): THREE.BufferGeometry {
+  const s = COW_STYLE[v];
+  const parts = [
+    ell(s.base, 0, 1.3, 0, 0.62, 0.5, 1.0),
+    box(s.base, 0.42, 0.45, 0.62, 0.24, 0.9, 0.24),
+    box(s.base, -0.42, 0.45, 0.62, 0.24, 0.9, 0.24),
+    box(s.base, 0.42, 0.45, -0.62, 0.24, 0.9, 0.24),
+    box(s.base, -0.42, 0.45, -0.62, 0.24, 0.9, 0.24),
+    box(s.hoof, 0.42, 0.06, 0.62, 0.26, 0.12, 0.26),
+    box(s.hoof, -0.42, 0.06, 0.62, 0.26, 0.12, 0.26),
+    box(s.hoof, 0.42, 0.06, -0.62, 0.26, 0.12, 0.26),
+    box(s.hoof, -0.42, 0.06, -0.62, 0.26, 0.12, 0.26),
+    box(s.base, 0, 1.35, -1.02, 0.07, 0.8, 0.07, 0.3, 0, 0),
+    ell(s.tail, 0, 0.92, -1.06, 0.09, 0.12, 0.09),
+  ];
+  if (v === 'bw') {
+    parts.push(
+      ell(s.patch, 0.4, 1.45, 0.35, 0.36, 0.3, 0.4),
+      ell(s.patch, -0.42, 1.2, -0.3, 0.3, 0.3, 0.36),
+      ell(s.patch, 0.3, 1.2, -0.7, 0.3, 0.28, 0.25)
+    );
+  } else {
+    parts.push(ell(s.patch, 0, 0.92, 0.05, 0.5, 0.22, 0.85));
+  }
+  return join(parts);
+}
+
+function cowHead(v: 'bw' | 'brown'): THREE.BufferGeometry {
+  const s = COW_STYLE[v];
+  const parts = [
+    box(s.base, 0, -0.02, 0.3, 0.66, 0.62, 0.72),
+    box(PINK, 0, -0.12, 0.7, 0.5, 0.34, 0.2),
+    box(INK, -0.22, 0.1, 0.665, 0.09, 0.09, 0.03),
+    box(INK, 0.22, 0.1, 0.665, 0.09, 0.09, 0.03),
+    box(s.base, 0.4, 0.2, 0.22, 0.2, 0.1, 0.08),
+    box(s.base, -0.4, 0.2, 0.22, 0.2, 0.1, 0.08),
+    cone(HORN, 0.22, 0.42, 0.2, 0.05, 0.2, 0, 0, -0.4),
+    cone(HORN, -0.22, 0.42, 0.2, 0.05, 0.2, 0, 0, 0.4),
+  ];
+  if (v === 'bw') parts.push(box(s.patch, 0, 0.27, 0.32, 0.7, 0.2, 0.46));
+  return join(parts);
+}
+
+// Goat: body and legs (static), head (pivot at the neck).
+function goatBody(v: 'white' | 'brown'): THREE.BufferGeometry {
+  const s = GOAT_STYLE[v];
+  const parts = [
+    ell(s.base, 0, 0.95, 0, 0.36, 0.34, 0.6),
+    box(s.leg, 0.2, 0.35, 0.4, 0.14, 0.7, 0.14),
+    box(s.leg, -0.2, 0.35, 0.4, 0.14, 0.7, 0.14),
+    box(s.leg, 0.2, 0.35, -0.4, 0.14, 0.7, 0.14),
+    box(s.leg, -0.2, 0.35, -0.4, 0.14, 0.7, 0.14),
+    box(s.base, 0, 1.18, -0.58, 0.07, 0.16, 0.07, -0.5, 0, 0),
+  ];
+  if (v === 'brown') parts.push(ell(s.patch, 0, 0.8, 0.02, 0.3, 0.14, 0.5));
+  return join(parts);
+}
+
+function goatHead(v: 'white' | 'brown'): THREE.BufferGeometry {
+  const s = GOAT_STYLE[v];
+  const parts = [
+    box(s.base, 0, 0.1, 0.18, 0.34, 0.38, 0.46),
+    box(s.muzzle, 0, -0.05, 0.47, 0.28, 0.2, 0.24),
+    box('#2B1B12', 0, -0.02, 0.6, 0.12, 0.1, 0.04),
+    box(s.patch, 0, -0.24, 0.44, 0.08, 0.22, 0.08),
+    cone(HORN, 0.12, 0.36, 0.1, 0.05, 0.3, -0.5, 0, -0.2),
+    cone(HORN, -0.12, 0.36, 0.1, 0.05, 0.3, -0.5, 0, 0.2),
+    box(s.base, 0.22, 0.14, 0.05, 0.2, 0.07, 0.1, 0, 0, -0.5),
+    box(s.base, -0.22, 0.14, 0.05, 0.2, 0.07, 0.1, 0, 0, 0.5),
+    box(INK, 0.1, 0.16, 0.42, 0.05, 0.05, 0.03),
+    box(INK, -0.1, 0.16, 0.42, 0.05, 0.05, 0.03),
+  ];
+  if (v === 'white') parts.push(box(s.patch, 0, 0.31, 0.2, 0.36, 0.1, 0.36));
+  return join(parts);
+}
+
+interface Bird {
+  kind: BirdKind;
+  fly: boolean;
+  slot: number;
+  cx: number;
+  cz: number;
+  radius: number;
+  height: number;
+  omega: number;
+  phase: number;
+  px: number;
+  py: number;
+  pz: number;
+  perchYaw: number;
+}
+
+interface Grazer {
+  kind: 'cow' | 'goat';
+  variant: number;
+  slot: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  scale: number;
+  phase: number;
+}
+
+export function createAnimals(): AnimalsController {
+  const rng = mulberry32(SEED);
+  const group = new THREE.Group();
+  group.name = 'animals';
+
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    flatShading: true,
+    roughness: 0.75,
+    metalness: 0,
+  });
+  const geometries: THREE.BufferGeometry[] = [];
+  const meshes: THREE.InstancedMesh[] = [];
+
+  const makeMesh = (geo: THREE.BufferGeometry, count: number, name: string, shadows: boolean): THREE.InstancedMesh => {
+    geometries.push(geo);
+    const im = new THREE.InstancedMesh(geo, material, count);
+    im.name = name;
+    im.frustumCulled = false; // visibility is checked per animal in update()
+    im.castShadow = shadows;
+    im.receiveShadow = shadows;
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    group.add(im);
+    meshes.push(im);
+    return im;
+  };
+
+  // Plan the birds: flying ones circle over the meadow, perched ones sit on pine tops.
+  const birds: Bird[] = [];
+  const birdCount: Record<BirdKind, number> = { songbird: 0, pigeon: 0, stork: 0 };
+  for (const kind of BIRD_KINDS) {
+    for (let i = 0; i < FLYING_COUNT[kind]; i++) {
+      const c = groundSpot(rng, [], 0) ?? { x: STATION_X, z: STATION_Z + 8 };
+      const stork = kind === 'stork';
+      const omegaMag = stork ? 0.14 + 0.1 * rng() : 0.24 + 0.2 * rng();
+      birds.push({
+        kind,
+        fly: true,
+        slot: birdCount[kind]++,
+        cx: c.x,
+        cz: c.z,
+        radius: stork ? 6 + 3 * rng() : 3 + 4 * rng(),
+        height: stork ? 13 + 4 * rng() : 11 + 5 * rng(),
+        omega: rng() < 0.5 ? -omegaMag : omegaMag,
+        phase: rng() * Math.PI * 2,
+        px: 0,
+        py: 0,
+        pz: 0,
+        perchYaw: 0,
+      });
+    }
+  }
+  for (const p of PERCHED) {
+    const top = groundHeightAt(p.x, p.z) - 0.15 + 5.35 * p.scale + 0.2;
+    birds.push({
+      kind: p.kind,
+      fly: false,
+      slot: birdCount[p.kind]++,
+      cx: 0,
+      cz: 0,
+      radius: 0,
+      height: 0,
+      omega: 0,
+      phase: rng() * Math.PI * 2,
+      px: p.x,
+      py: top,
+      pz: p.z,
+      perchYaw: rng() * Math.PI * 2,
+    });
+  }
+
+  // Bird meshes: one body and two wings per kind.
+  const birdMeshes = {} as Record<BirdKind, { body: THREE.InstancedMesh; wingR: THREE.InstancedMesh; wingL: THREE.InstancedMesh }>;
+  for (const kind of BIRD_KINDS) {
+    const n = birdCount[kind];
+    birdMeshes[kind] = {
+      body: makeMesh(birdBody(kind), n, `bird-${kind}-body`, false),
+      wingR: makeMesh(birdWing(kind, 1), n, `bird-${kind}-wingR`, false),
+      wingL: makeMesh(birdWing(kind, -1), n, `bird-${kind}-wingL`, false),
+    };
+  }
+
+  // Plan the cows and goats on the meadow (goats prefer the higher ground, like a hill).
+  const placed: Array<{ x: number; z: number }> = [];
+  const grazers: Grazer[] = [];
+  const grazerMeshes = new Map<string, { body: THREE.InstancedMesh; head: THREE.InstancedMesh; items: Grazer[] }>();
+  const addGrazers = (kind: 'cow' | 'goat', counts: number[], minGap: number) => {
+    counts.forEach((n, variant) => {
+      const items: Grazer[] = [];
+      for (let i = 0; i < n; i++) {
+        let spot: { x: number; z: number } | null = null;
+        if (kind === 'goat') {
+          // Best of three candidates: the highest one.
+          for (let k = 0; k < 3; k++) {
+            const c = groundSpot(rng, placed, minGap);
+            if (c && (!spot || groundHeightAt(c.x, c.z) > groundHeightAt(spot.x, spot.z))) spot = c;
+          }
+        } else {
+          spot = groundSpot(rng, placed, minGap);
+        }
+        if (!spot) continue;
+        placed.push(spot);
+        const item: Grazer = {
+          kind,
+          variant,
+          slot: items.length,
+          x: spot.x,
+          y: groundHeightAt(spot.x, spot.z) - 0.05,
+          z: spot.z,
+          yaw: rng() * Math.PI * 2,
+          scale: kind === 'cow' ? 0.95 + 0.15 * rng() : 0.9 + 0.2 * rng(),
+          phase: rng() * Math.PI * 2,
+        };
+        items.push(item);
+        grazers.push(item);
+      }
+      const count = items.length;
+      const key = `${kind}-${variant}`;
+      const variantName = kind === 'cow' ? (variant === 0 ? 'bw' : 'brown') : variant === 0 ? 'white' : 'brown';
+      const body = makeMesh(
+        kind === 'cow' ? cowBody(variantName as 'bw' | 'brown') : goatBody(variantName as 'white' | 'brown'),
+        count,
+        `${kind}-${variantName}-body`,
+        true
+      );
+      const head = makeMesh(
+        kind === 'cow' ? cowHead(variantName as 'bw' | 'brown') : goatHead(variantName as 'white' | 'brown'),
+        count,
+        `${kind}-${variantName}-head`,
+        true
+      );
+      grazerMeshes.set(key, { body, head, items });
+    });
+  };
+  addGrazers('cow', COW_COUNT, 3.2);
+  addGrazers('goat', GOAT_COUNT, 2.6);
+
+  // Per-frame scratch objects (reused, so no allocation in the loop).
+  const frustum = new THREE.Frustum();
+  const projView = new THREE.Matrix4();
+  const sphere = new THREE.Sphere();
+  const mBody = new THREE.Matrix4();
+  const mLocal = new THREE.Matrix4();
+  const mOut = new THREE.Matrix4();
+  const vPos = new THREE.Vector3();
+  const vScale = new THREE.Vector3();
+  const vShoulder = new THREE.Vector3();
+  const qBody = new THREE.Quaternion();
+  const qPart = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+
+  const update = (t: number, camera: THREE.Camera) => {
+    camera.updateMatrixWorld();
+    projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projView);
+
+    // Birds: flying ones trace a circle (heading follows the path, a slight bank), perched ones preen.
+    for (const b of birds) {
+      let px = b.px;
+      let py = b.py;
+      let pz = b.pz;
+      let yaw = b.perchYaw;
+      let roll = 0;
+      const flap = FLAP[b.kind];
+      let wing = 0.04 * Math.sin(1.6 * t + b.phase);
+      if (b.fly) {
+        const th = b.phase + b.omega * t;
+        px = b.cx + b.radius * Math.cos(th);
+        py = b.height + 0.35 * Math.sin(1.1 * t + b.phase);
+        pz = b.cz + b.radius * Math.sin(th);
+        const dx = -b.radius * Math.sin(th) * b.omega;
+        const dz = b.radius * Math.cos(th) * b.omega;
+        yaw = Math.atan2(dx, dz);
+        roll = -Math.sign(b.omega) * 0.28;
+        wing = flap.amp * Math.sin(flap.speed * t + b.phase);
+      }
+      sphere.center.set(px, py, pz);
+      sphere.radius = 2.5 * BIRD_SCALE[b.kind];
+      if (!frustum.intersectsSphere(sphere)) continue;
+
+      const set = birdMeshes[b.kind];
+      const s = BIRD_SCALE[b.kind];
+      vPos.set(px, py, pz);
+      euler.set(0, yaw, roll, 'YXZ');
+      qBody.setFromEuler(euler);
+      vScale.set(s, s, s);
+      mBody.compose(vPos, qBody, vScale);
+      set.body.setMatrixAt(b.slot, mBody);
+
+      const sh = SHOULDER[b.kind];
+      qPart.setFromAxisAngle(AXIS_Z, wing);
+      vShoulder.set(sh.x, sh.y, sh.z);
+      mLocal.compose(vShoulder, qPart, ONE);
+      mOut.multiplyMatrices(mBody, mLocal);
+      set.wingR.setMatrixAt(b.slot, mOut);
+
+      qPart.setFromAxisAngle(AXIS_Z, -wing);
+      vShoulder.set(-sh.x, sh.y, sh.z);
+      mLocal.compose(vShoulder, qPart, ONE);
+      mOut.multiplyMatrices(mBody, mLocal);
+      set.wingL.setMatrixAt(b.slot, mOut);
+    }
+    for (const kind of BIRD_KINDS) {
+      const set = birdMeshes[kind];
+      set.body.instanceMatrix.needsUpdate = true;
+      set.wingR.instanceMatrix.needsUpdate = true;
+      set.wingL.instanceMatrix.needsUpdate = true;
+    }
+
+    // Cows and goats: a slow graze (head dips and turns); goats dip a little more.
+    for (const { body, head, items } of grazerMeshes.values()) {
+      for (const g of items) {
+        sphere.center.set(g.x, g.y + 1, g.z);
+        sphere.radius = 2.6 * g.scale;
+        if (!frustum.intersectsSphere(sphere)) continue;
+
+        vPos.set(g.x, g.y, g.z);
+        qBody.setFromAxisAngle(AXIS_Y, g.yaw);
+        vScale.set(g.scale, g.scale, g.scale);
+        mBody.compose(vPos, qBody, vScale);
+        body.setMatrixAt(g.slot, mBody);
+
+        const isCow = g.kind === 'cow';
+        const pitch = isCow ? 0.32 + 0.2 * Math.sin(0.8 * t + g.phase) : 0.45 + 0.25 * Math.sin(0.9 * t + g.phase);
+        const turn = 0.18 * Math.sin(0.45 * t + g.phase * 1.7);
+        euler.set(pitch, turn, 0, 'YXZ');
+        qPart.setFromEuler(euler);
+        vShoulder.set(0, isCow ? 1.6 : 1.15, isCow ? 0.92 : 0.45);
+        mLocal.compose(vShoulder, qPart, ONE);
+        mOut.multiplyMatrices(mBody, mLocal);
+        head.setMatrixAt(g.slot, mOut);
+      }
+      body.instanceMatrix.needsUpdate = true;
+      head.instanceMatrix.needsUpdate = true;
+    }
+  };
+
+  return {
+    group,
+    update,
+    dispose: () => {
+      group.removeFromParent();
+      for (const im of meshes) im.dispose();
+      for (const g of geometries) g.dispose();
+      material.dispose();
+    },
+  };
+}

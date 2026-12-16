@@ -33,6 +33,7 @@ import {
 } from '../three/decorativeAssets';
 import { createBasicFairground } from '../three/fairgroundWorld';
 import { createCircusPandal, type CircusPandalController } from '../three/circusPandal';
+import { createAnimals, type AnimalsController } from '../three/animals';
 import { loadForestPropsAsync, type ForestPropsController } from '../three/forestProps';
 import { TrackRenderer } from '../three/trackRenderer';
 
@@ -150,6 +151,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
     const forestCtrlRef = useRef<ForestPropsController | null>(null);
     const carCtrlRef = useRef<CoasterCarController | null>(null);
     const circusCtrlRef = useRef<CircusPandalController | null>(null);
+    const animalsCtrlRef = useRef<AnimalsController | null>(null);
     const sceneRef = useRef<THREE.Scene | null>(null);
     const startFrameBoxRef = useRef<THREE.Box3 | null>(null);
     const startBlendRef = useRef<number>(1);
@@ -443,6 +445,11 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
       const circus = createCircusPandal();
       circusCtrlRef.current = circus;
       scene.add(circus.group);
+
+      // Cartoon birds, cows and goats, built in code (no download), spread around the meadow.
+      const animals = createAnimals();
+      animalsCtrlRef.current = animals;
+      scene.add(animals.group);
 
       // Orbit drag & pinch-to-zoom pointer handlers on canvas
       let isDragging = false;
@@ -850,6 +857,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
           camera.lookAt(0, builderRef.current.y + 0.5, builderRef.current.z - 12);
         }
 
+        animalsCtrlRef.current?.update(elapsed, camera);
         renderer.render(scene, camera);
 
         if (isSoftwareGl) {
@@ -886,6 +894,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         ferrisCtrlRef.current?.dispose();
         carCtrlRef.current?.dispose();
         circusCtrlRef.current?.dispose();
+        animalsCtrlRef.current?.dispose();
         renderer.dispose();
         if (domEl.parentNode === container) {
           container.removeChild(domEl);
