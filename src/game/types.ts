@@ -19,6 +19,7 @@ export interface CreatorSettings {
   carStyle: CarStyle;
   treeStyle: TreeStyle;
   ferrisStyle: FerrisStyle;
+  nightMode: boolean;
 }
 
 export const DEFAULT_SETTINGS: CreatorSettings = {
@@ -34,6 +35,7 @@ export const DEFAULT_SETTINGS: CreatorSettings = {
   carStyle: 'classic_red',
   treeStyle: 'classic_pine',
   ferrisStyle: 'carnival_rainbow',
+  nightMode: false,
 };
 
 export interface SteeringInput {

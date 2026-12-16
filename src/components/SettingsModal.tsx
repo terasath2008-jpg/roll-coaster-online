@@ -173,6 +173,20 @@ export function SettingsModal({ open, settings, onChange, onClose }: SettingsMod
             </div>
           </div>
 
+          {/* Scenery */}
+          <div>
+            <span className="block mb-1.5 text-[#4A3B2C]">Scenery</span>
+            <label className="flex items-center justify-between bg-white/80 rounded-xl border-2 border-[#2B2118] px-3 py-2 cursor-pointer">
+              <span>Night mode (stars, string lights, fireworks)</span>
+              <input
+                type="checkbox"
+                checked={settings.nightMode}
+                onChange={(e) => update('nightMode', e.target.checked)}
+                className="w-4 h-4 accent-[#E63946]"
+              />
+            </label>
+          </div>
+
           {/* Decorative Appearances */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div>
