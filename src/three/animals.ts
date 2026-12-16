@@ -163,6 +163,7 @@ const PINES: Array<[number, number]> = [
 const INK = '#151515';
 
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
+const AXIS_X = new THREE.Vector3(1, 0, 0);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
 const ONE = new THREE.Vector3(1, 1, 1);
 
@@ -260,7 +261,26 @@ function join(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
 // The colour is set on the geometry, so the tint does not depend on the model's own colours.
 const PIGEON_MODEL_SCALE = 2.4; // the model is about 0.41 long in its own units
 const PIGEON_COLOUR = '#8E9AB0';
-function loadBirdGeometry(url: string, colour: string, scale: number): Promise<THREE.BufferGeometry | null> {
+// Perched pigeons: the model's wings are spread out sideways (|x| from about 0.09 to 0.31 in the
+// model's units; the body stays within about 0.1). Each wing vertex is pulled in towards the body
+// so the wings lie folded along the flanks. The map is continuous at the shoulder (|x| = 0.09),
+// so the folded wing joins the body without a gap.
+const PIGEON_SHOULDER_X = 0.09;
+const PIGEON_FOLD_KEEP = 0.25; // how much of the spread is kept (0 = flat against the body)
+function foldPigeonWings(geo: THREE.BufferGeometry): void {
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const ax = Math.abs(x);
+    if (ax <= PIGEON_SHOULDER_X) continue;
+    const folded = PIGEON_SHOULDER_X + (ax - PIGEON_SHOULDER_X) * PIGEON_FOLD_KEEP;
+    pos.setX(i, x < 0 ? -folded : folded);
+  }
+  pos.needsUpdate = true;
+  geo.computeBoundingBox();
+}
+
+function loadBirdGeometry(url: string, colour: string, scale: number, foldWings = false): Promise<THREE.BufferGeometry | null> {
   return new Promise((resolve) => {
     new GLTFLoader().load(
       url,
@@ -277,6 +297,7 @@ function loadBirdGeometry(url: string, colour: string, scale: number): Promise<T
           geo.setAttribute('position', src.getAttribute('position'));
           geo.setAttribute('normal', src.getAttribute('normal'));
           if (src.index) geo.setIndex(src.index);
+          if (foldWings) foldPigeonWings(geo);
           geo.rotateY(Math.PI); // the model's head points to -Z
           geo.scale(scale, scale, scale);
           geo.computeBoundingBox();
@@ -301,20 +322,39 @@ function loadBirdGeometry(url: string, colour: string, scale: number): Promise<T
 // Songbird and stork: body (facing +Z) plus one wing (the hinge at the origin, extending along +X).
 function birdBody(kind: BirdKind): THREE.BufferGeometry {
   if (kind === 'songbird') {
-    // Sparrow-like: brown back, cream belly, dark cap, short cone beak, fanned tail.
+    // House-sparrow style (procedural, no model): brown back with dark streaks, pale buff underside,
+    // grey-brown conical beak, dark bib, pale cheek patch, and a forked brown tail.
     const BR = '#7A5A3C';
+    const BR_TAIL = '#5A4230';
     const CR = '#E9DCC0';
-    const CAP = '#4A3626';
-    return join([
-      ell(BR, 0, 0, 0, 0.2, 0.18, 0.3),
-      ell(CR, 0, -0.07, 0.1, 0.16, 0.12, 0.2),
-      ell(BR, 0, 0.09, 0.3, 0.16, 0.16, 0.16),
-      ell(CAP, 0, 0.16, 0.3, 0.15, 0.08, 0.15),
-      cone('#3B2F2F', 0, 0.09, 0.47, 0.035, 0.1, Math.PI / 2),
+    const CAP = '#6B5C4C';
+    const CHEEK = '#E4DCCB';
+    const STREAK = '#3B2716';
+    const BIB = '#2A1E16';
+    const BEAK = '#4B4038';
+    const parts: THREE.BufferGeometry[] = [
+      ell(BR, 0, 0, 0, 0.2, 0.18, 0.3), // back and body
+      ell(CR, 0, -0.07, 0.1, 0.16, 0.12, 0.2), // pale underside
+      ell(BR, 0, 0.09, 0.3, 0.16, 0.16, 0.16), // head
+      ell(CAP, 0, 0.16, 0.3, 0.15, 0.08, 0.15), // grey-brown crown
+      ell(CHEEK, -0.13, 0.07, 0.32, 0.04, 0.06, 0.09), // pale cheek patches
+      ell(CHEEK, 0.13, 0.07, 0.32, 0.04, 0.06, 0.09),
+      ell(BIB, 0, 0.0, 0.4, 0.09, 0.07, 0.07), // dark bib under the beak
+      cone(BEAK, 0, 0.09, 0.46, 0.05, 0.1, Math.PI / 2), // short, thick conical beak
       ell(INK, -0.07, 0.12, 0.4, 0.025, 0.025, 0.025),
       ell(INK, 0.07, 0.12, 0.4, 0.025, 0.025, 0.025),
-      box('#5A4230', 0, 0.04, -0.4, 0.13, 0.03, 0.26, -0.25),
-    ]);
+      box(BR_TAIL, -0.035, 0.04, -0.5, 0.05, 0.025, 0.16, -0.25), // forked tail
+      box(BR_TAIL, 0.035, 0.04, -0.5, 0.05, 0.025, 0.16, -0.25),
+    ];
+    // Dark streaks down the back and flanks, and a few on the breast.
+    for (const z of [-0.2, -0.1, 0, 0.1]) {
+      for (const x of [-0.08, 0, 0.08]) {
+        parts.push(ell(STREAK, x, 0.166, z, 0.025, 0.012, 0.05));
+      }
+    }
+    parts.push(ell(STREAK, -0.19, 0, 0, 0.02, 0.05, 0.06), ell(STREAK, 0.19, 0, 0, 0.02, 0.05, 0.06));
+    parts.push(ell(STREAK, -0.05, -0.03, 0.27, 0.015, 0.03, 0.02), ell(STREAK, 0.05, -0.03, 0.27, 0.015, 0.03, 0.02));
+    return join(parts);
   }
   if (kind === 'pigeon') {
     // Grey pigeon: green-purple neck sheen, pale head, dark tail fan, red eye ring.
@@ -353,7 +393,11 @@ function cyl(color: string, x: number, y: number, z: number, r: number, h: numbe
 function birdWing(kind: BirdKind, side: 1 | -1): THREE.BufferGeometry {
   const s = SHOULDER[kind];
   const colour = kind === 'songbird' ? '#6A4D33' : kind === 'pigeon' ? '#6D7C97' : '#6B4226';
-  return box(colour, (side * s.len) / 2, 0, 0, s.len, 0.05, s.wide);
+  const wing = box(colour, (side * s.len) / 2, 0, 0, s.len, 0.05, s.wide);
+  if (kind !== 'songbird') return wing;
+  // Two pale wing bars, as on a sparrow's folded wing.
+  const bars = [0.2, -0.02].map((zOff) => box('#D8C9A8', (side * s.len) / 2, 0.03, zOff * s.wide * 2, s.len * 0.7, 0.015, 0.035));
+  return join([wing, ...bars]);
 }
 
 interface Bird {
@@ -497,7 +541,7 @@ export function createAnimals(): AnimalsController {
     geometries.push(geo);
     pigeonMeshes.fly.geometry = geo;
   });
-  void loadBirdGeometry(pigeonPerchUrl, PIGEON_COLOUR, PIGEON_MODEL_SCALE).then((geo) => {
+  void loadBirdGeometry(pigeonPerchUrl, PIGEON_COLOUR, PIGEON_MODEL_SCALE, true).then((geo) => {
     if (!geo) return;
     geometries.push(geo);
     pigeonMeshes.perch.geometry = geo;
@@ -607,6 +651,7 @@ export function createAnimals(): AnimalsController {
   const vShoulder = new THREE.Vector3();
   const qBody = new THREE.Quaternion();
   const qPart = new THREE.Quaternion();
+  const qFold = new THREE.Quaternion();
   const euler = new THREE.Euler();
 
   // force = true poses every instance (used once at creation so none sits at the origin).
@@ -672,17 +717,22 @@ export function createAnimals(): AnimalsController {
       set.body.setMatrixAt(b.slot, mBody);
 
       const sh = SHOULDER[b.kind];
-      qPart.setFromAxisAngle(AXIS_Z, wing);
-      vShoulder.set(sh.x, sh.y, sh.z);
-      mLocal.compose(vShoulder, qPart, ONE);
-      mOut.multiplyMatrices(mBody, mLocal);
-      set.wingR.setMatrixAt(b.slot, mOut);
-
-      qPart.setFromAxisAngle(AXIS_Z, -wing);
-      vShoulder.set(-sh.x, sh.y, sh.z);
-      mLocal.compose(vShoulder, qPart, ONE);
-      mOut.multiplyMatrices(mBody, mLocal);
-      set.wingL.setMatrixAt(b.slot, mOut);
+      // A perched songbird folds its wings back along its sides (a startled one lifts them, the
+      // flying ones spread them as before).
+      const fold = b.kind === 'songbird' && !b.fly;
+      for (const side of [1, -1] as const) {
+        if (fold) {
+          // Turn the wing back along the body, then lift it by the flap angle about the body's side axis.
+          qFold.setFromAxisAngle(AXIS_Y, (side * Math.PI) / 2);
+          qPart.setFromAxisAngle(AXIS_X, wing).multiply(qFold);
+        } else {
+          qPart.setFromAxisAngle(AXIS_Z, side * wing);
+        }
+        vShoulder.set(side * sh.x, sh.y, sh.z);
+        mLocal.compose(vShoulder, qPart, ONE);
+        mOut.multiplyMatrices(mBody, mLocal);
+        (side === 1 ? set.wingR : set.wingL).setMatrixAt(b.slot, mOut);
+      }
     }
     for (const set of Object.values(birdMeshes)) {
       set.body.instanceMatrix.needsUpdate = true;

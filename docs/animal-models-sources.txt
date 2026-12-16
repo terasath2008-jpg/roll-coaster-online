@@ -26,12 +26,26 @@ Pigeon model
 - Changes made: the animated Blender file was converted into two still poses (one per GLB), only the body mesh is kept,
   and the bird is turned to face the game's +Z direction in code. It is tinted grey-blue in code. Flying pigeons
   bob gently and perched pigeons sway; they do not flap.
+- Perched pigeon wing fold (2026-12-17): the perched model has its wings spread sideways. In code, the wing
+  vertices are pulled in towards the body so the wings lie folded along the flanks when the pigeon is perched.
+  The model file itself is unchanged; this is a change made in the game code only.
+
+Sparrow (songbird) model
+- Built in code (src/three/animals.ts), no external model file, no external source. Licence: none needed.
+- 2026-12-17: improved to look more like a house sparrow: brown streaked back, pale underside and cheeks,
+  dark bib, grey-brown crown, short thick conical beak, forked tail, and two pale wing bars. A perched sparrow
+  folds its wings back along its sides.
+- Two CC0 sparrow listings were checked (search, 2026-12-17); the ones found were paid, so none were used.
 
 Songbirds and storks
-- Still built in code (src/three/animals.ts) in a cartoon style. No suitable realistic model was found for them.
+- Storks and the other non-sparrow birds are still built in code (src/three/animals.ts) in a cartoon style.
+  No suitable realistic model was found for them.
 - Checked and not used: a CC0 duck model (itch.io "Silly Duck") is only supplied as Blender files, which could not be
   converted in this build environment. The three.js example birds (Stork, Parrot, Flamingo; MIT licence) were
   checked and found too crude for the game.
+
+Goat model: a realistic goat was searched for (2026-12-17). The free results found were paid listings, so none
+  were used. The current CC0 goat above is kept; it is a stylised model and not a realistic goat.
 
 Other animal assets
 - None. No login-gated downloads were used.
