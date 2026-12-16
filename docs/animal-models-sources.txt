@@ -1,4 +1,4 @@
-Animal models: sources and licences (updated 2026-12-16)
+Animal models: sources and licences (updated 2026-12-17)
 
 Cow model
 - File: src/assets/models/animals-cow-2026-12-16.glb
@@ -17,9 +17,18 @@ Goat model
   and the head split out as its own part so it can graze (head pivot at the neck). The two goat herds (white and
   brown) use the same model with a different coat colour set in the game code.
 
-Birds (songbird, pigeon, stork)
-- No realistic bird model with a free, no-login, permissive licence was found that could be used here, so birds
-  are still built in code (src/three/animals.ts) in a cartoon style.
+Pigeon model
+- Files: src/assets/models/animals-pigeon-fly-2026-12-17.glb (wings raised, used for flying pigeons) and
+  src/assets/models/animals-pigeon-perch-2026-12-17.glb (wings spread pose, used for perched pigeons).
+- Original: "Low poly 3D pigeon model (rigged, animated, untextured)" by mujtaba-io.
+- Source page: https://opengameart.org/content/low-poly-3d-pigeon-model-rigged-animated-untextured
+- Licence: CC0 1.0 (public domain dedication). No attribution required; credited here anyway.
+- Changes made: the animated Blender file was converted into two still poses (one per GLB), only the body mesh is kept,
+  and the bird is turned to face the game's +Z direction in code. It is tinted grey-blue in code. Flying pigeons
+  bob gently and perched pigeons sway; they do not flap.
+
+Songbirds and storks
+- Still built in code (src/three/animals.ts) in a cartoon style. No suitable realistic model was found for them.
 - Checked and not used: a CC0 duck model (itch.io "Silly Duck") is only supplied as Blender files, which could not be
   converted in this build environment. The three.js example birds (Stork, Parrot, Flamingo; MIT licence) were
   checked and found too crude for the game.

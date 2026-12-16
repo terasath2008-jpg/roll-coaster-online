@@ -4,6 +4,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { groundHeightAt, isPointOverIsland } from '../game/terrain';
 import cowModelUrl from '../assets/models/animals-cow-2026-12-16.glb?url';
 import goatModelUrl from '../assets/models/animals-goat-2026-12-16.glb?url';
+import pigeonFlyUrl from '../assets/models/animals-pigeon-fly-2026-12-17.glb?url';
+import pigeonPerchUrl from '../assets/models/animals-pigeon-perch-2026-12-17.glb?url';
 
 // Head pivots at the neck, in the models' own units (the GLBs are already at the game scale).
 const COW_HEAD_PIVOT = { x: 0, y: 1.15, z: 0.7 };
@@ -55,9 +57,9 @@ function loadGrazerParts(url: string, pivot: { x: number; y: number; z: number }
   });
 }
 
-// Animals: songbirds, pigeons and storks built in code, in the sky and on a few pine tops. Cows and
-// goats are free CC0 models (see docs/animal-models-sources.txt), black-and-white and brown cows and
-// white and brown goats on the meadow.
+// Animals: songbirds and storks built in code, pigeons from a CC0 model (two poses), in the sky and
+// on a few pine tops. Cows and goats are free CC0 models (see docs/animal-models-sources.txt),
+// black-and-white and brown cows and white and brown goats on the meadow.
 // Flat-shaded, bright and chunky, like the pandal and the stalls. Each part is one InstancedMesh,
 // so the whole herd is a few draw calls. Every pose is a pure function of time, and an animal's
 // matrices are only rewritten while it is inside the camera view.
@@ -253,7 +255,50 @@ function join(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return merged;
 }
 
-// Songbird, pigeon and stork: body (facing +Z) plus one wing (the hinge at the origin, extending along +X).
+// Pigeon model: one pose (wings up when flying, folded when perched) from the CC0 GLB, turned to
+// face +Z, scaled to the built-in bird size, feet at the bottom of the body like the built-in birds.
+// The colour is set on the geometry, so the tint does not depend on the model's own colours.
+const PIGEON_MODEL_SCALE = 2.4; // the model is about 0.41 long in its own units
+const PIGEON_COLOUR = '#8E9AB0';
+function loadBirdGeometry(url: string, colour: string, scale: number): Promise<THREE.BufferGeometry | null> {
+  return new Promise((resolve) => {
+    new GLTFLoader().load(
+      url,
+      (gltf) => {
+        try {
+          gltf.scene.updateMatrixWorld(true);
+          const meshes: THREE.Mesh[] = [];
+          gltf.scene.traverse((o) => {
+            if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
+          });
+          if (meshes.length === 0) return resolve(null);
+          const src = meshes[0].geometry.clone().applyMatrix4(meshes[0].matrixWorld);
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', src.getAttribute('position'));
+          geo.setAttribute('normal', src.getAttribute('normal'));
+          if (src.index) geo.setIndex(src.index);
+          geo.rotateY(Math.PI); // the model's head points to -Z
+          geo.scale(scale, scale, scale);
+          geo.computeBoundingBox();
+          const bb = geo.boundingBox as THREE.Box3;
+          geo.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y - 0.27, -(bb.min.z + bb.max.z) / 2);
+          const count = geo.getAttribute('position').count;
+          const c = new THREE.Color(colour);
+          const colours = new Float32Array(count * 3);
+          for (let i = 0; i < count; i++) colours.set([c.r, c.g, c.b], i * 3);
+          geo.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+          resolve(geo);
+        } catch {
+          resolve(null);
+        }
+      },
+      undefined,
+      () => resolve(null)
+    );
+  });
+}
+
+// Songbird and stork: body (facing +Z) plus one wing (the hinge at the origin, extending along +X).
 function birdBody(kind: BirdKind): THREE.BufferGeometry {
   if (kind === 'songbird') {
     // Sparrow-like: brown back, cream belly, dark cap, short cone beak, fanned tail.
@@ -380,9 +425,15 @@ export function createAnimals(): AnimalsController {
     return im;
   };
 
-  // Plan the birds: flying ones circle over the meadow, perched ones sit on pine tops.
+  // Plan the birds: flying ones circle over the meadow, perched ones sit on pine tops. Pigeons have
+  // a mesh per pose (flying and perched), so each pose counts its own slots.
   const birds: Bird[] = [];
-  const birdCount: Record<BirdKind, number> = { songbird: 0, pigeon: 0, stork: 0 };
+  const birdCount: Record<string, number> = {};
+  const slotFor = (kind: BirdKind, fly: boolean): number => {
+    const key = kind === 'pigeon' ? (fly ? 'pigeon-fly' : 'pigeon-perch') : kind;
+    birdCount[key] = (birdCount[key] ?? 0) + 1;
+    return birdCount[key] - 1;
+  };
   for (const kind of BIRD_KINDS) {
     for (let i = 0; i < FLYING_COUNT[kind]; i++) {
       const c = groundSpot(rng, [], 0) ?? { x: STATION_X, z: STATION_Z + 8 };
@@ -391,7 +442,7 @@ export function createAnimals(): AnimalsController {
       birds.push({
         kind,
         fly: true,
-        slot: birdCount[kind]++,
+        slot: slotFor(kind, true),
         cx: c.x,
         cz: c.z,
         radius: stork ? 6 + 3 * rng() : 3 + 4 * rng(),
@@ -411,7 +462,7 @@ export function createAnimals(): AnimalsController {
     birds.push({
       kind: p.kind,
       fly: false,
-      slot: birdCount[p.kind]++,
+      slot: slotFor(p.kind, false),
       cx: 0,
       cz: 0,
       radius: 0,
@@ -426,16 +477,31 @@ export function createAnimals(): AnimalsController {
     });
   }
 
-  // Bird meshes: one body and two wings per kind.
-  const birdMeshes = {} as Record<BirdKind, { body: THREE.InstancedMesh; wingR: THREE.InstancedMesh; wingL: THREE.InstancedMesh }>;
-  for (const kind of BIRD_KINDS) {
-    const n = birdCount[kind];
+  // Songbird and stork meshes: one body and two wings per kind.
+  const birdMeshes = {} as Record<'songbird' | 'stork', { body: THREE.InstancedMesh; wingR: THREE.InstancedMesh; wingL: THREE.InstancedMesh }>;
+  for (const kind of ['songbird', 'stork'] as const) {
+    const n = birdCount[kind] ?? 0;
     birdMeshes[kind] = {
       body: makeMesh(birdBody(kind), n, `bird-${kind}-body`, false),
       wingR: makeMesh(birdWing(kind, 1), n, `bird-${kind}-wingR`, false),
       wingL: makeMesh(birdWing(kind, -1), n, `bird-${kind}-wingL`, false),
     };
   }
+  // Pigeon meshes: one body per pose. The built-in body is a stand-in until the model arrives.
+  const pigeonMeshes = {
+    fly: makeMesh(birdBody('pigeon'), birdCount['pigeon-fly'] ?? 0, 'bird-pigeon-fly', false),
+    perch: makeMesh(birdBody('pigeon'), birdCount['pigeon-perch'] ?? 0, 'bird-pigeon-perch', false),
+  };
+  void loadBirdGeometry(pigeonFlyUrl, PIGEON_COLOUR, PIGEON_MODEL_SCALE).then((geo) => {
+    if (!geo) return;
+    geometries.push(geo);
+    pigeonMeshes.fly.geometry = geo;
+  });
+  void loadBirdGeometry(pigeonPerchUrl, PIGEON_COLOUR, PIGEON_MODEL_SCALE).then((geo) => {
+    if (!geo) return;
+    geometries.push(geo);
+    pigeonMeshes.perch.geometry = geo;
+  });
 
   // Plan the cows and goats on the meadow (goats prefer the higher ground, like a hill).
   const placed: Array<{ x: number; z: number }> = [];
@@ -583,8 +649,21 @@ export function createAnimals(): AnimalsController {
       sphere.radius = 2.5 * BIRD_SCALE[b.kind];
       if (outside(sphere)) continue;
 
-      const set = birdMeshes[b.kind];
       const s = BIRD_SCALE[b.kind];
+      if (b.kind === 'pigeon') {
+        // Pigeons are one solid model per pose: a gentle bob (flying) or sway (perched), no flapping.
+        if (b.fly) py += 0.06 * Math.sin(3.2 * t + b.phase);
+        else roll = 0.03 * Math.sin(1.3 * t + b.phase);
+        vPos.set(px, py, pz);
+        euler.set(0, yaw, roll, 'YXZ');
+        qBody.setFromEuler(euler);
+        vScale.set(s, s, s);
+        mBody.compose(vPos, qBody, vScale);
+        (b.fly ? pigeonMeshes.fly : pigeonMeshes.perch).setMatrixAt(b.slot, mBody);
+        continue;
+      }
+
+      const set = birdMeshes[b.kind];
       vPos.set(px, py, pz);
       euler.set(0, yaw, roll, 'YXZ');
       qBody.setFromEuler(euler);
@@ -605,12 +684,13 @@ export function createAnimals(): AnimalsController {
       mOut.multiplyMatrices(mBody, mLocal);
       set.wingL.setMatrixAt(b.slot, mOut);
     }
-    for (const kind of BIRD_KINDS) {
-      const set = birdMeshes[kind];
+    for (const set of Object.values(birdMeshes)) {
       set.body.instanceMatrix.needsUpdate = true;
       set.wingR.instanceMatrix.needsUpdate = true;
       set.wingL.instanceMatrix.needsUpdate = true;
     }
+    pigeonMeshes.fly.instanceMatrix.needsUpdate = true;
+    pigeonMeshes.perch.instanceMatrix.needsUpdate = true;
 
     // Cows and goats: a slow graze (head dips and turns); goats dip a little more.
     for (const { body, head, items } of grazerMeshes.values()) {
