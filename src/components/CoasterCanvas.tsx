@@ -48,6 +48,7 @@ import { loadForestPropsAsync, type ForestPropsController } from '../three/fores
 import { TrackRenderer } from '../three/trackRenderer';
 import { RideReplay, replayFollowCamera } from '../three/rideReplay';
 import { createWalkMode, type WalkModeController } from '../three/walkMode';
+import { createTrainRace, type TrainRace } from '../three/trainRace';
 
 export interface CoasterCanvasHandle {
   fitView: () => void;
@@ -173,6 +174,7 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
     const windRef = useRef<WindGusts | null>(null);
     const weatherRef = useRef<Weather | null>(null);
     const riderRef = useRef<CoasterRider | null>(null);
+    const trainRaceRef = useRef<TrainRace | null>(null);
     const treesCtrlRef = useRef<PineTreesController | null>(null);
     const ferrisCtrlRef = useRef<FerrisWheelController | null>(null);
     const forestCtrlRef = useRef<ForestPropsController | null>(null);
@@ -578,6 +580,11 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
       scene.add(ghostTunnel.group);
       const walkingVisitors = createWalkingVisitors();
       scene.add(walkingVisitors.group);
+
+      // Cartoon train race: a second train runs beside a straight part of the coaster (visual only).
+      const trainRace = createTrainRace();
+      trainRaceRef.current = trainRace;
+      scene.add(trainRace.group);
 
       // Free walk mode controller (on foot, separate from the ride).
       const walk = createWalkMode();
@@ -1094,6 +1101,9 @@ export const CoasterCanvas = forwardRef<CoasterCanvasHandle, CoasterCanvasProps>
         const carNearAnimals =
           curPhase === 'riding' && carCtrlRef.current ? carCtrlRef.current.group.position : null;
         riderRef.current?.update(elapsed, curPhase === 'riding' && !reducedMotionRef.current);
+        const trainEvent = trainRaceRef.current?.update(dt, curPhase, rideRef.current, finalizedNodesRef.current) ?? null;
+        if (trainEvent === 'enter') callbacksRef.current.onRideStatusText('Race!');
+        else if (trainEvent === 'exit') callbacksRef.current.onRideStatusText('On the ride');
         animalsCtrlRef.current?.update(elapsed, camera, carNearAnimals);
         fairPropsCtrlRef.current?.update(elapsed, camera);
         renderer.render(scene, camera);
